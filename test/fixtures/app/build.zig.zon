@@ -1,0 +1,11 @@
+.{
+    .name = .app,
+    .version = "0.1.0",
+    .fingerprint = 0xc96e70cf3cf40448,
+    .dependencies = .{
+        .dep_pkg = .{
+            .path = "../dep_pkg",
+        },
+    },
+    .paths = .{""},
+}

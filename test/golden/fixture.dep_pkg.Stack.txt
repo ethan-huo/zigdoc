@@ -1,0 +1,17 @@
+dep_pkg.Stack · zig $VERSION · $REPO/test/fixtures/dep_pkg/src/sub.zig:13
+const Stack = sub.Stack;  // dep_pkg.Stack
+fn Stack(comptime T: type) type { return struct {...}; }  // sub.Stack
+
+A growable LIFO stack of `T`. Initialize with `empty`; free with `deinit`.
+
+fields:
+  items: []T = &.{}  // Live elements, bottom first.
+  capacity: usize = 0
+consts:
+  empty: Self  // A stack with no elements.
+init / deinit:
+  fn deinit(self: *Self, gpa: std.mem.Allocator) void  // Release all memory.
+methods (2):
+  fn push(self: *Self, gpa: std.mem.Allocator, item: T) !void  // Push `item` on top.
+  fn pop(self: *Self) ?T  // Remove and return the top element, or null when empty.
+next: zigdoc show 'dep_pkg.Stack.(<member>, ...)' for full docs

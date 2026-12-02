@@ -1,0 +1,6 @@
+not found: std.fs.File.stdout · zig $VERSION
+resolved up to: std.fs ($STD/fs.zig) — no member `File`
+same name elsewhere:
+  std.Io.File.stdout  fn stdout() File
+members of std.fs: path, base64_alphabet, base64_encoder, base64_decoder, max_path_bytes,
+  max_name_bytes

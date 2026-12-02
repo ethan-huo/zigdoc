@@ -1,0 +1,36 @@
+std.Io.Writer.Allocating · zig $VERSION · $STD/Io/Writer.zig:2644
+const Allocating = struct { ... }
+
+Maintains `Writer` state such that it writes to the unused capacity of an
+array list, filling it up completely before making a call through the
+vtable, causing a resize. Consequently, the same, optimized, non-generic
+machine code that uses `Writer`, such as formatted printing, takes
+the hot paths when using this API.
+
+When using this API, it is not necessary to call `flush`.
+
+fields:
+  allocator: Allocator
+  writer: Writer
+  alignment: std.mem.Alignment
+init / deinit:
+  fn init(allocator: Allocator) Allocating
+  fn initAligned(allocator: Allocator, alignment: std.mem.Alignment) Allocating
+  fn initCapacity(allocator: Allocator, capacity: usize) error{OutOfMemory}!Allocating
+  fn initOwnedSlice(allocator: Allocator, slice: []u8) Allocating
+  fn initOwnedSliceAligned(allocator: Allocator, comptime alignment: std.mem.Alignment, slice: []align(alignment.toByteUnits()) u8) Allocating
+  fn fromArrayList(allocator: Allocator, array_list: *ArrayList(u8)) Allocating  // Replaces `array_list` with empty, taking ownership of the memory.
+  fn fromArrayListAligned(allocator: Allocator, comptime alignment: std.mem.Alignment, array_list: *std.array_list.Aligned(u8, alignment)) Allocating
+  fn deinit(a: *Allocating) void
+  fn toOwnedSlice(a: *Allocating) Allocator.Error![]u8
+  fn toOwnedSliceSentinel(a: *Allocating, comptime sentinel: u8) Allocator.Error![:sentinel]u8
+methods (8):
+  fn toArrayList(a: *Allocating) ArrayList(u8)  // Returns an array list that takes ownership of the allocated memory.
+  fn toArrayListAligned(a: *Allocating, comptime alignment: std.mem.Alignment) std.array_list.Aligned(u8, alignment)
+  fn ensureUnusedCapacity(a: *Allocating, additional_count: usize) Allocator.Error!void
+  fn ensureTotalCapacity(a: *Allocating, new_capacity: usize) Allocator.Error!void
+  fn ensureTotalCapacityPrecise(a: *Allocating, new_capacity: usize) Allocator.Error!void
+  fn written(a: *Allocating) []u8
+  fn shrinkRetainingCapacity(a: *Allocating, new_len: usize) void
+  fn clearRetainingCapacity(a: *Allocating) void
+next: zigdoc show 'std.Io.Writer.Allocating.(<member>, ...)' for full docs

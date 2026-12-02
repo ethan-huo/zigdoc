@@ -1,0 +1,25 @@
+std.ArrayList.append · zig $VERSION · $STD/array_list.zig:1026
+fn append(self: *Self, gpa: Allocator, item: T) Allocator.Error!void
+  // in std.array_list.Aligned
+
+Extend the list by 1 element. Allocates more memory as necessary.
+Invalidates element pointers if additional memory is needed.
+
+std.ArrayList.toOwnedSlice · zig $VERSION · $STD/array_list.zig:748
+fn toOwnedSlice(self: *Self, gpa: Allocator) Allocator.Error!Slice
+  // in std.array_list.Aligned
+
+The caller owns the returned memory. Empties this ArrayList.
+Its capacity is cleared, making deinit() safe but unnecessary to call.
+May invalidate element pointers.
+
+std.ArrayList.items · zig $VERSION · $STD/array_list.zig:647
+items: Slice  // field of std.array_list.Aligned
+
+Contents of the list. This field is intended to be accessed
+directly.
+
+Pointers to elements in this slice are invalidated by various
+functions of this ArrayList in accordance with the respective
+documentation.
+ An invalidated pointer may point either to valid or freed memory.

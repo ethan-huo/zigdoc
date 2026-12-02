@@ -1,0 +1,3 @@
+std.Io.File.stdout · zig $VERSION · $STD/Io/File.zig:91
+fn stdout() File
+  // in std.Io.File

@@ -1,0 +1,12 @@
+search "stdout" · zig $VERSION · 11 of 11
+std.Io.File.stdout  fn stdout() File
+std.posix.STDOUT_FILENO  const STDOUT_FILENO = system.STDOUT_FILENO
+std.Build.Step.Run.captureStdOut  fn captureStdOut(run: *Run, options: CapturedStdIo.Options) std.Build.LazyPath
+std.Build.Step.Run.expectStdOutEqual  fn expectStdOutEqual(run: *Run, bytes: []const u8) void
+std.Build.Step.Run.expectStdOutMatch  fn expectStdOutMatch(run: *Run, bytes: []const u8) void
+std.c.STDOUT_FILENO  const STDOUT_FILENO
+std.os.linux.STDOUT_FILENO  const STDOUT_FILENO = 1
+std.os.plan9.STDOUT_FILENO  const STDOUT_FILENO = 1
+std.os.emscripten.STDOUT_FILENO  const STDOUT_FILENO = 1
+std.process.run  fn run(gpa: Allocator, io: Io, options: RunOptions) RunError!RunResult
+std.Io.Terminal.Mode.detect  fn detect(io: Io, file: File, NO_COLOR: bool, CLICOLOR_FORCE: bool) Io.Cancelable!Mode

@@ -1,0 +1,6 @@
+std.ArrayList.append · zig $VERSION · $STD/array_list.zig:1026
+fn append(self: *Self, gpa: Allocator, item: T) Allocator.Error!void
+  // in std.array_list.Aligned
+
+Extend the list by 1 element. Allocates more memory as necessary.
+Invalidates element pointers if additional memory is needed.
