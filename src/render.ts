@@ -31,6 +31,9 @@ const EXAMPLE_MAX_LINES = 24
 
 // ---------------------------------------------------------------- doc text
 
+/** Periods that do not end a sentence: `i.e.`, `e.g.`, `etc.`, `vs.`. */
+const ABBREVIATION = /\b(?:i\.e|e\.g|etc|vs|cf)\.$/i
+
 /** First sentence of the first paragraph, on one line; never split inside `code`. */
 export function firstSentence(doc: string | undefined): string {
 	if (!doc) return ''
@@ -43,7 +46,8 @@ export function firstSentence(doc: string | undefined): string {
 		else if (
 			!inCode &&
 			(ch === '.' || ch === '!' || ch === '?') &&
-			(i + 1 === para.length || para[i + 1] === ' ')
+			(i + 1 === para.length || para[i + 1] === ' ') &&
+			!ABBREVIATION.test(para.slice(0, i + 1))
 		) {
 			end = i + 1
 			break

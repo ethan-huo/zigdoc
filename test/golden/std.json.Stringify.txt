@@ -29,7 +29,7 @@ methods (12):
   fn endArray(self: *Stringify) Error!void
   fn endObject(self: *Stringify) Error!void
   fn print(self: *Stringify, comptime fmt: []const u8, args: anytype) Error!void  // An alternative to calling `write` that formats a value with `std.fmt`.
-  fn beginWriteRaw(self: *Stringify) !void  // An alternative to calling `write` that allows you to write directly to the `.writer` field, e.g.
+  fn beginWriteRaw(self: *Stringify) !void  // An alternative to calling `write` that allows you to write directly to the `.writer` field, e.g. with `.write…
   fn endWriteRaw(self: *Stringify) void  // See `beginWriteRaw`.
   fn objectField(self: *Stringify, key: []const u8) Error!void  // See `Stringify` for when to call this method.
   fn objectFieldRaw(self: *Stringify, quoted_key: []const u8) Error!void

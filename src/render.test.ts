@@ -16,6 +16,12 @@ describe('firstSentence', () => {
 		).toBe('Moves `list[index .. list.len]` up.')
 	})
 
+	test('does not stop at abbreviations', () => {
+		expect(
+			firstSentence('A clock that measures real (i.e. wall-clock) time. More.'),
+		).toBe('A clock that measures real (i.e. wall-clock) time.')
+	})
+
 	test('joins wrapped lines', () => {
 		expect(
 			firstSentence(
