@@ -3,7 +3,6 @@
 Core language features, control flow, and type system fundamentals.
 
 ## Table of Contents
-
 - [Types](#types)
 - [Control Flow](#control-flow)
 - [Error Handling](#error-handling)
@@ -18,19 +17,18 @@ Core language features, control flow, and type system fundamentals.
 ## Types
 
 ### Primitive Types
-
 ```zig
-// Integers (signed and unsigned, any bit width 1-65535)
+// Integers (signed and unsigned, arbitrary bit widths; u0 exists, i0 removed in 0.17)
 i8, i16, i32, i64, i128, isize   // signed
 u8, u16, u32, u64, u128, usize   // unsigned
-i7, u24, i53                      // arbitrary widths
+i7, u24, i53, u0                 // arbitrary widths
 
 // Floats
 f16, f32, f64, f80, f128
 
 // Other
 bool                // true or false
-void                // zero-size type
+void                // zero-size type (literal syntax is `{}`; `void{}` removed in 0.17)
 noreturn            // function never returns
 type                // type of types (comptime only)
 anyopaque           // type-erased pointer target
@@ -44,7 +42,6 @@ c_longdouble
 ```
 
 ### Type Coercion
-
 ```zig
 // Implicit coercions (safe, automatic)
 const a: u16 = 42;      // comptime_int → u16
@@ -62,12 +59,11 @@ const z: u32 = @bitCast(float_val);  // reinterpret bits
 ```
 
 ### Arrays
-
 ```zig
 // Fixed-size arrays
 const arr: [5]u8 = .{ 1, 2, 3, 4, 5 };
 const arr2 = [_]u8{ 1, 2, 3 };         // infer length
-const zeros: [100]u8 = @splat(0);      // repeat value (the `**` operator is removed in 0.17)
+const zeros: [100]u8 = @splat(0);      // repeat value (** removed in 0.17)
 
 // Sentinel-terminated arrays
 const str: [5:0]u8 = "hello".*;        // null-terminated
@@ -84,7 +80,6 @@ for (&arr) |*elem| { elem.* = 0; }  // mutable
 ```
 
 ### Tuples
-
 ```zig
 const tuple = .{ 42, "hello", true };
 const first = tuple[0];       // 42
@@ -97,7 +92,6 @@ const a, const b, const c = tuple;
 ## Control Flow
 
 ### if
-
 ```zig
 // Basic
 if (condition) {
@@ -127,7 +121,6 @@ if (error_union) |value| {
 ```
 
 ### switch
-
 ```zig
 const result = switch (value) {
     1 => "one",
@@ -151,9 +144,8 @@ switch (@typeInfo(T)) {
 ```
 
 ### Labeled switch (0.14.0+) - State Machines
-
 ```zig
-const final = state: switch (initial_state) {
+state: switch (initial_state) {
     .idle => {
         continue :state .running;  // transition
     },
@@ -161,12 +153,11 @@ const final = state: switch (initial_state) {
         if (done) break :state result;  // exit with value
         continue :state .running;       // loop
     },
-    .@"error" => return error.Failed,
-};
+    .error => return error.Failed,
+}
 ```
 
 ### Non-exhaustive enum switch (0.15.x)
-
 ```zig
 switch (non_exhaustive_enum) {
     .known_a => {},
@@ -177,7 +168,6 @@ switch (non_exhaustive_enum) {
 ```
 
 ### while
-
 ```zig
 // Basic
 while (condition) { ... }
@@ -204,7 +194,6 @@ while (true) { ... }
 ```
 
 ### for
-
 ```zig
 // Iterate slice/array
 for (items) |item| { ... }
@@ -223,7 +212,6 @@ inline for (0..10) |i| { ... }
 ```
 
 ### Labels and Control
-
 ```zig
 // Labeled blocks
 const result = blk: {
@@ -247,7 +235,6 @@ outer: for (items) |item| {
 ```
 
 ### defer / errdefer
-
 ```zig
 // Always runs when scope exits
 fn example() void {
@@ -264,20 +251,22 @@ fn example() !void {
     return ptr;  // errdefer does NOT run
 }
 
-// errdefer has no error capture in 0.17 (`errdefer |err|` is a parse error);
-// use catch to get at the error
+// Capture and log errors by wrapping the fallible work in a helper function
+// (`errdefer |err|` was removed in Zig 0.17.0)
 fn example() !void {
-    riskyOperation() catch |err| {
+    exampleInner() catch |err| {
         log.err("Failed with: {}", .{err});
         return err;
     };
+}
+fn exampleInner() !void {
+    try riskyOperation();
 }
 ```
 
 ## Error Handling
 
 ### Error Sets
-
 ```zig
 // Define error set
 const FileError = error{
@@ -297,7 +286,6 @@ fn bar() anyerror!void { ... }
 ```
 
 ### Error Unions
-
 ```zig
 // Error union type: ErrorSet!PayloadType
 fn parse(s: []const u8) ParseError!u32 { ... }
@@ -311,7 +299,6 @@ return value;
 ```
 
 ### Handling Errors
-
 ```zig
 // try - propagate error, unwrap on success
 const value = try mayFail();
@@ -344,7 +331,6 @@ mayFail() catch |err| switch (err) {
 ## Optionals
 
 ### Optional Types
-
 ```zig
 // Optional type: ?T
 var maybe: ?i32 = null;
@@ -356,7 +342,6 @@ if (maybe == null) { ... }
 ```
 
 ### Unwrapping
-
 ```zig
 // orelse - default value
 const value = maybe orelse 0;
@@ -378,7 +363,6 @@ while (iterator.next()) |item| { ... }
 ```
 
 ### Optional Pointers
-
 ```zig
 // ?*T has null representation as 0 (same size as *T)
 var ptr: ?*Node = null;
@@ -392,7 +376,6 @@ if (ptr) |p| {
 ## Structs
 
 ### Basic Structs
-
 ```zig
 const Point = struct {
     x: f32,
@@ -418,7 +401,6 @@ const dist = p.distance(p2);
 ```
 
 ### Default Values
-
 ```zig
 const Config = struct {
     name: []const u8,
@@ -430,7 +412,6 @@ const cfg: Config = .{ .name = "server" };  // uses defaults
 ```
 
 ### @This() for Self-Reference
-
 ```zig
 const Node = struct {
     const Self = @This();
@@ -444,7 +425,6 @@ const Node = struct {
 ```
 
 ### Packed Structs
-
 ```zig
 const Flags = packed struct {
     enabled: bool,      // 1 bit
@@ -456,7 +436,6 @@ const flags: Flags = @bitCast(@as(u8, 0b10100001));
 ```
 
 ### Extern Structs (C ABI)
-
 ```zig
 const CStruct = extern struct {
     x: c_int,
@@ -467,7 +446,6 @@ const CStruct = extern struct {
 ## Enums
 
 ### Basic Enums
-
 ```zig
 const Color = enum {
     red,
@@ -486,7 +464,6 @@ switch (c) {
 ```
 
 ### Enums with Values
-
 ```zig
 const HttpStatus = enum(u16) {
     ok = 200,
@@ -495,12 +472,12 @@ const HttpStatus = enum(u16) {
     _,  // non-exhaustive marker
 };
 
-const code: u16 = @intFromEnum(HttpStatus.ok);  // 200
-const status: HttpStatus = @enumFromInt(404);    // .not_found
+const code: u16 = @backingInt(HttpStatus.ok);    // 200
+const status: HttpStatus = @fromBackingInt(404); // .not_found (replaces deprecated @intFromEnum/@enumFromInt)
+// Empty enums require `noreturn` backing integer if explicit: `enum(noreturn) {}`
 ```
 
 ### Enum Methods
-
 ```zig
 const Direction = enum {
     north,
@@ -522,7 +499,6 @@ const Direction = enum {
 ## Unions
 
 ### Tagged Unions
-
 ```zig
 const Value = union(enum) {
     int: i64,
@@ -549,7 +525,6 @@ switch (v) {
 ```
 
 ### Bare Unions (no tag)
-
 ```zig
 const Bare = union {
     int: i32,
@@ -559,7 +534,6 @@ const Bare = union {
 ```
 
 ### Extern Unions (C ABI)
-
 ```zig
 const CUnion = extern union {
     as_int: c_int,
@@ -570,7 +544,6 @@ const CUnion = extern union {
 ## Pointers and Slices
 
 ### Pointer Types
-
 ```zig
 *T          // single-item pointer
 *const T    // pointer to const
@@ -583,7 +556,6 @@ const CUnion = extern union {
 ```
 
 ### Slices
-
 ```zig
 []T         // slice (pointer + length)
 []const T   // slice to const data
@@ -594,6 +566,11 @@ const arr = [_]u8{ 1, 2, 3, 4, 5 };
 const slice: []const u8 = &arr;
 const sub: []const u8 = arr[1..4];  // {2, 3, 4}
 
+// Comptime-length slice dereference & array pointer coercion (0.17.0+)
+const comptime_slice: []const u16 = &.{ 1, 2, 3 };
+const copied_arr: [3]u16 = comptime_slice.*;
+const arr_ptr: *const [3]u16 = comptime_slice;
+
 // Slice operations
 const len = slice.len;
 const ptr = slice.ptr;  // [*]const u8
@@ -601,7 +578,6 @@ const elem = slice[2];
 ```
 
 ### Pointer Arithmetic
-
 ```zig
 // Many-item pointers support arithmetic
 const ptr: [*]u8 = buffer.ptr;
@@ -614,7 +590,6 @@ const slice = ptr[0..n];
 ```
 
 ### Sentinel-Terminated
-
 ```zig
 // Null-terminated string
 const str: [:0]const u8 = "hello";
@@ -627,7 +602,6 @@ const arr: [3:255]u8 = .{ 1, 2, 3 };  // followed by 255
 ## Comptime
 
 ### Comptime Variables
-
 ```zig
 comptime var count: u32 = 0;
 
@@ -643,7 +617,6 @@ fn repeat(comptime n: usize, value: u8) [n]u8 {
 ```
 
 ### Comptime Functions
-
 ```zig
 fn factorial(comptime n: u32) u32 {
     if (n == 0) return 1;
@@ -654,7 +627,6 @@ const result = factorial(5);  // computed at compile time
 ```
 
 ### Type as First-Class Value
-
 ```zig
 fn Container(comptime T: type) type {
     return struct {
@@ -670,47 +642,35 @@ const IntContainer = Container(i32);
 ```
 
 ### @typeInfo
-
 ```zig
 fn isInteger(comptime T: type) bool {
     return @typeInfo(T) == .int;
 }
 
-// 0.17: Type.Struct has parallel `field_names` / `field_types` / `field_attrs`
-// slices instead of a `fields` array of structs
-fn fieldNames(comptime T: type) []const []const u8 {
+fn fieldNames(comptime T: type) []const [:0]const u8 {
     const info = @typeInfo(T);
     if (info != .@"struct") @compileError("expected struct");
-
-    const names = comptime blk: {
-        var names: [info.@"struct".field_names.len][]const u8 = undefined;
-        for (info.@"struct".field_names, 0..) |name, i| {
-            names[i] = name;
-        }
-        break :blk names;
-    };
-    return &names;
+    return info.@"struct".field_names;
 }
 ```
 
 ### inline for/while
-
 ```zig
 // Unroll loop at compile time
 inline for (0..4) |i| {
     array[i] = computeValue(i);
 }
 
-// Generate code for each field
-inline for (@typeInfo(T).@"struct".field_names) |name| {
-    @field(value, name) = default;
+// Generate code for each field (SoA fields in 0.17+)
+const info = @typeInfo(T).@"struct";
+inline for (info.field_names) |field_name| {
+    @field(value, field_name) = default;
 }
 ```
 
 ## Functions
 
 ### Function Basics
-
 ```zig
 fn add(a: i32, b: i32) i32 {
     return a + b;
@@ -729,7 +689,6 @@ fn abort() noreturn {
 ```
 
 ### Generic Functions
-
 ```zig
 fn max(comptime T: type, a: T, b: T) T {
     return if (a > b) a else b;
@@ -743,7 +702,6 @@ fn print(value: anytype) void {
 ```
 
 ### Function Pointers
-
 ```zig
 const BinaryOp = *const fn (i32, i32) i32;
 
@@ -753,7 +711,6 @@ fn apply(op: BinaryOp, a: i32, b: i32) i32 {
 ```
 
 ### Calling Conventions
-
 ```zig
 fn cFunc() callconv(.c) void { ... }
 fn nakedFunc() callconv(.naked) noreturn { ... }
@@ -761,7 +718,6 @@ fn inlineFunc() callconv(.@"inline") i32 { ... }
 ```
 
 ### Export/Extern
-
 ```zig
 // Export to C
 export fn my_function() void { ... }
@@ -774,7 +730,6 @@ extern "SDL2" fn SDL_Init(flags: u32) c_int;
 ```
 
 ### Inline Functions
-
 ```zig
 inline fn fastAdd(a: i32, b: i32) i32 {
     return a + b;

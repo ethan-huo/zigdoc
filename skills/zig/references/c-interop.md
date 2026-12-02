@@ -3,7 +3,6 @@
 Zig can export C-compatible APIs for use from any language that supports the C ABI: Swift, Objective-C, Python, Ruby, Rust, etc. This enables architectures like Ghostty (93% Zig business logic + 4% platform-native GUI).
 
 ## Table of Contents
-
 - [Quick Start](#quick-start)
 - [Exporting Functions](#exporting-functions)
 - [C-Compatible Types](#c-compatible-types)
@@ -18,7 +17,6 @@ Zig can export C-compatible APIs for use from any language that supports the C A
 Minimal C-compatible library:
 
 **src/lib.zig:**
-
 ```zig
 const std = @import("std");
 
@@ -58,7 +56,6 @@ export fn mylib_set_value(v: c_int) void {
 ```
 
 **build.zig:**
-
 ```zig
 const std = @import("std");
 
@@ -68,12 +65,13 @@ pub fn build(b: *std.Build) void {
 
     const lib = b.addLibrary(.{
         .name = "mylib",
-        .linkage = .static,
+        .linkage = .static, // std.lang.LinkMode
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/lib.zig"),
             .target = target,
             .optimize = optimize,
-            .link_libc = true, // needed for std.heap.c_allocator
+            // Link libc if using std.heap.c_allocator
+            .link_libc = true,
         }),
     });
 
@@ -84,8 +82,9 @@ pub fn build(b: *std.Build) void {
 }
 ```
 
-**include/mylib.h:**
+> **Calling C from Zig (0.17+):** `@cImport` was **removed** in 0.17.0, and `b.addTranslateC` is deprecated in favor of the external ZSF `translate-c` package (`zig fetch --save git+https://codeberg.org/ziglang/translate-c#zig-0.17.x`, then `@import("translate_c").Translator.init(...)`). See [Upgrade Guide 0.16 → 0.17](upgrade-0.16-to-0.17.md#11-cimport-removed-c-translation-moved-to-external-package).
 
+**include/mylib.h:**
 ```c
 #ifndef MYLIB_H
 #define MYLIB_H
@@ -120,7 +119,6 @@ export fn add(a: c_int, b: c_int) c_int {
 ```
 
 Equivalent to:
-
 ```zig
 fn add(a: c_int, b: c_int) callconv(.c) c_int {
     return a + b;
@@ -160,7 +158,6 @@ fn internalCallback(data: ?*anyopaque) callconv(.c) void {
 Exported function signatures are limited to C-compatible constructs:
 
 **Allowed:**
-
 - C integer types: `c_int`, `c_uint`, `c_long`, `c_ulong`, `c_char`, etc.
 - Fixed-width integers matching C: `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`
 - Floating point: `f32` (`float`), `f64` (`double`)
@@ -170,7 +167,6 @@ Exported function signatures are limited to C-compatible constructs:
 - `usize`, `isize` (map to `size_t`, `ptrdiff_t`)
 
 **Not allowed in signatures:**
-
 - Comptime parameters
 - Generic types (`anytype`)
 - Zig error unions (`!T`)
@@ -198,34 +194,34 @@ export fn process(data: [*]const u8, len: usize) c_int {
 
 ### Integer Type Mapping
 
-| Zig Type      | C Type               | Notes                                   |
-| ------------- | -------------------- | --------------------------------------- |
-| `c_char`      | `char`               | Signed or unsigned (platform-dependent) |
-| `c_short`     | `short`              |                                         |
-| `c_int`       | `int`                |                                         |
-| `c_long`      | `long`               | 32-bit on Windows, 64-bit elsewhere     |
-| `c_longlong`  | `long long`          |                                         |
-| `c_uchar`     | `unsigned char`      |                                         |
-| `c_ushort`    | `unsigned short`     |                                         |
-| `c_uint`      | `unsigned int`       |                                         |
-| `c_ulong`     | `unsigned long`      |                                         |
-| `c_ulonglong` | `unsigned long long` |                                         |
-| `usize`       | `size_t`             |                                         |
-| `isize`       | `ptrdiff_t`          |                                         |
-| `i8`/`u8`     | `int8_t`/`uint8_t`   |                                         |
-| `i16`/`u16`   | `int16_t`/`uint16_t` |                                         |
-| `i32`/`u32`   | `int32_t`/`uint32_t` |                                         |
-| `i64`/`u64`   | `int64_t`/`uint64_t` |                                         |
+| Zig Type | C Type | Notes |
+|----------|--------|-------|
+| `c_char` | `char` | Signed or unsigned (platform-dependent) |
+| `c_short` | `short` | |
+| `c_int` | `int` | |
+| `c_long` | `long` | 32-bit on Windows, 64-bit elsewhere |
+| `c_longlong` | `long long` | |
+| `c_uchar` | `unsigned char` | |
+| `c_ushort` | `unsigned short` | |
+| `c_uint` | `unsigned int` | |
+| `c_ulong` | `unsigned long` | |
+| `c_ulonglong` | `unsigned long long` | |
+| `usize` | `size_t` | |
+| `isize` | `ptrdiff_t` | |
+| `i8`/`u8` | `int8_t`/`uint8_t` | |
+| `i16`/`u16` | `int16_t`/`uint16_t` | |
+| `i32`/`u32` | `int32_t`/`uint32_t` | |
+| `i64`/`u64` | `int64_t`/`uint64_t` | |
 
 ### Pointer Type Mapping
 
-| Zig Type   | C Equivalent | Notes                                    |
-| ---------- | ------------ | ---------------------------------------- |
-| `*T`       | `T*`         | Non-null pointer                         |
-| `?*T`      | `T*`         | Nullable pointer                         |
-| `[*]T`     | `T*`         | Many-item pointer                        |
-| `[*c]T`    | `T*`         | C pointer (nullable, arithmetic allowed) |
-| `*const T` | `const T*`   | Const pointer                            |
+| Zig Type | C Equivalent | Notes |
+|----------|--------------|-------|
+| `*T` | `T*` | Non-null pointer |
+| `?*T` | `T*` | Nullable pointer |
+| `[*]T` | `T*` | Many-item pointer |
+| `[*c]T` | `T*` | C pointer (nullable, arithmetic allowed) |
+| `*const T` | `const T*` | Const pointer |
 
 ### Extern Structs
 
@@ -278,7 +274,7 @@ export fn get_status() Status {
 ```zig
 const lib = b.addLibrary(.{
     .name = "mylib",
-    .linkage = .static,  // Creates libmylib.a
+    .linkage = .static,  // Creates libmylib.a (std.lang.LinkMode)
     .root_module = b.createModule(.{
         .root_source_file = b.path("src/lib.zig"),
         .target = target,
@@ -325,7 +321,7 @@ const lib = b.addLibrary(.{
     .root_module = b.createModule(.{
         .root_source_file = b.path("src/lib.zig"),
         .target = mac_arm,
-        .optimize = .ReleaseFast,
+        .optimize = .fast,
     }),
 });
 ```
@@ -351,7 +347,7 @@ for (targets) |t| {
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/lib.zig"),
             .target = resolved,
-            .optimize = .ReleaseFast,
+            .optimize = .fast,
         }),
     });
     b.installArtifact(lib);
@@ -405,7 +401,7 @@ const std = @import("std");
 
 pub const Context = struct {
     allocator: std.mem.Allocator,
-    error_msg: ?[:0]const u8 = null,
+    error_msg: ?[]const u8 = null,
     callback: ?Callback = null,
 
     const Callback = struct {
@@ -465,7 +461,6 @@ export fn mylib_set_callback(
 Build for both architectures and combine with `lipo`:
 
 **build.zig:**
-
 ```zig
 pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
@@ -511,13 +506,12 @@ pub fn build(b: *std.Build) void {
 ```
 
 **Manual lipo usage:**
-
 ```bash
 # Build each architecture
-zig build -Dtarget=aarch64-macos -Doptimize=ReleaseFast
+zig build -Dtarget=aarch64-macos -Doptimize=fast
 mv zig-out/lib/libmylib.a libmylib-arm64.a
 
-zig build -Dtarget=x86_64-macos -Doptimize=ReleaseFast
+zig build -Dtarget=x86_64-macos -Doptimize=fast
 mv zig-out/lib/libmylib.a libmylib-x86_64.a
 
 # Combine into universal binary
@@ -583,7 +577,6 @@ EOF
 ```
 
 **Using xcodebuild (simpler):**
-
 ```bash
 xcodebuild -create-xcframework \
     -library libmylib.a \
@@ -651,7 +644,6 @@ class MyLibWrapper {
 3. Import module: `import MyLib`
 
 For static libraries without XCFramework:
-
 1. Add library to "Link Binary With Libraries"
 2. Add header path to "Header Search Paths"
 3. Create bridging header if not using module map
@@ -661,18 +653,17 @@ For static libraries without XCFramework:
 For better Swift projection, use API notes (`.apinotes` files):
 
 **MyLib.apinotes:**
-
 ```yaml
 Name: MyLib
 Functions:
   - Name: mylib_create
-    SwiftName: 'MyLibContext.create()'
-    NullabilityOfRet: N # Non-null (returns Optional in Swift)
+    SwiftName: "MyLibContext.create()"
+    NullabilityOfRet: N  # Non-null (returns Optional in Swift)
   - Name: mylib_destroy
-    SwiftName: 'MyLibContext.destroy(self:)'
+    SwiftName: "MyLibContext.destroy(self:)"
   - Name: mylib_get_error
     NullabilityOfRet: N
-    ResultType: 'const char * _Nonnull'
+    ResultType: "const char * _Nonnull"
 ```
 
 See [Swift.org: Improving the Usability of C APIs](https://www.swift.org/documentation/cxx-interop/) for more.
@@ -681,34 +672,41 @@ See [Swift.org: Improving the Usability of C APIs](https://www.swift.org/documen
 
 ### Opaque Pointers
 
-Hide implementation details from C consumers:
+Hide implementation details from C consumers (declare distinct opaque handle types with `opaque {}` in Zig `export fn` signatures so `typedef struct Foo Foo;` cannot accidentally mix types):
 
 ```zig
 const std = @import("std");
 
+pub const HandleOpaque = opaque {};
+
 const InternalState = struct {
     allocator: std.mem.Allocator,
-    data: std.ArrayList(u8),
-    // Complex internal state...
+    data: std.ArrayList(u8) = .empty,
+
+    fn toOpaque(self: *InternalState) *HandleOpaque {
+        return @ptrCast(@alignCast(self));
+    }
+    fn fromOpaque(h: *HandleOpaque) *InternalState {
+        return @ptrCast(@alignCast(h));
+    }
 };
 
 // C sees: typedef struct handle handle_t;
-// (opaque, can't access fields)
+// (opaque, type-checked in C/Swift, can't access fields)
 
-export fn handle_create() ?*InternalState {
+export fn handle_create() ?*HandleOpaque {
     const allocator = std.heap.c_allocator;
     const state = allocator.create(InternalState) catch return null;
-    state.* = .{
-        .allocator = allocator,
-        .data = .empty,
-    };
-    return state;
+    state.* = .{ .allocator = allocator };
+    return state.toOpaque();
 }
 
-export fn handle_destroy(h: ?*InternalState) void {
-    if (h) |state| {
-        state.data.deinit(state.allocator);
-        state.allocator.destroy(state);
+export fn handle_destroy(h: ?*HandleOpaque) void {
+    if (h) |ptr| {
+        const state = InternalState.fromOpaque(ptr);
+        const alloc = state.allocator;
+        state.data.deinit(alloc);
+        alloc.destroy(state);
     }
 }
 ```
@@ -746,7 +744,7 @@ export fn process_data(
     return .ok;
 }
 
-fn processInternal(data: []const u8) anyerror!c_int {
+fn processInternal(data: []const u8) !c_int {
     // Full Zig error handling here
     if (data.len == 0) return error.InvalidData;
     return @intCast(data.len);
@@ -826,7 +824,7 @@ export fn free_string(s: ?[*:0]u8) void {
 
 ### Thread Safety
 
-For thread-safe libraries, use atomics or mutexes:
+For thread-safe C ABI libraries, prefer immutable frozen handles + caller-owned scratch objects (lock-free across reader threads). When shared mutable state does require synchronization, use atomics or `std.Io.Mutex` (`std.Thread.Mutex` was removed in 0.16; note `std.builtin.os.tag` is now `builtin.target.os.tag` in 0.17):
 
 ```zig
 const std = @import("std");
@@ -835,7 +833,6 @@ var global_mutex: std.Io.Mutex = .init;
 var shared_value: c_int = 0;
 
 export fn thread_safe_increment() c_int {
-    // C callers have no `Io`; the global single-threaded instance works for locking
     const io = std.Io.Threaded.global_single_threaded.io();
     global_mutex.lockUncancelable(io);
     defer global_mutex.unlock(io);
@@ -844,7 +841,7 @@ export fn thread_safe_increment() c_int {
     return shared_value;
 }
 
-// Or use atomics for simple cases
+// Or use atomics for lock-free counters (no Io instance needed)
 var atomic_counter: std.atomic.Value(c_int) = .init(0);
 
 export fn atomic_increment() c_int {
@@ -873,7 +870,6 @@ export fn mylib_version_string() [*:0]const u8 {
 ```
 
 **Header:**
-
 ```c
 extern const int mylib_version_major;
 extern const int mylib_version_minor;
