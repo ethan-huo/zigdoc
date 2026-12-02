@@ -26,23 +26,63 @@ export function packageName(dirName: string): string {
 	return name
 }
 
-export function installSkills(projectDir: string): {
+type SkillInstall = {
 	dir: string
 	skills: string[]
-} {
+	/** Files written: new, or package files brought up to date. */
+	written: string[]
+	/** Package files already identical. */
+	unchanged: string[]
+	/** Existing files left as they were (`keep` mode only). */
+	kept: string[]
+}
+
+/**
+ * Writes the package's skill files into `.agents/skills`, one file at a time.
+ * Only files the package ships are ever written; anything else in those
+ * directories (notes, extra references) is left alone. `update` replaces
+ * package files that differ; `keep` never touches an existing file.
+ */
+export function installSkills(
+	projectDir: string,
+	mode: 'update' | 'keep' = 'update',
+): SkillInstall {
 	const files = embedProjectSkills()
 	const skills = [
 		...new Set(Object.keys(files).map((k) => k.split('/')[0]!)),
 	].sort()
 	const dest = join(projectDir, SKILLS_DIR)
-	for (const skill of skills)
-		rmSync(join(dest, skill), { recursive: true, force: true })
-	for (const [rel, content] of Object.entries(files)) {
+	const result: SkillInstall = {
+		dir: SKILLS_DIR,
+		skills,
+		written: [],
+		unchanged: [],
+		kept: [],
+	}
+	for (const [rel, content] of Object.entries(files).sort(([a], [b]) =>
+		a < b ? -1 : a > b ? 1 : 0,
+	)) {
 		const path = join(dest, rel)
+		const shown = join(SKILLS_DIR, rel)
+		let current: string | undefined
+		try {
+			current = readFileSync(path, 'utf8')
+		} catch {
+			current = undefined
+		}
+		if (current === content) {
+			result.unchanged.push(shown)
+			continue
+		}
+		if (current !== undefined && mode === 'keep') {
+			result.kept.push(shown)
+			continue
+		}
 		mkdirSync(dirname(path), { recursive: true })
 		writeFileSync(path, content)
+		result.written.push(shown)
 	}
-	return { dir: SKILLS_DIR, skills }
+	return result
 }
 
 type InitResult = {
@@ -109,12 +149,13 @@ export function initProject(
 	write('src/main.zig', mainZig, false)
 	write('AGENTS.md', agentsMd, false)
 	write('.gitignore', gitignore, false)
-	const { skills } = installSkills(dir)
+	const installed = installSkills(dir, 'keep')
+	kept.push(...installed.kept)
 	return {
 		project: pkg,
 		created,
 		kept,
-		skills: skills.map((s) => join(SKILLS_DIR, s)),
+		skills: installed.skills.map((s) => join(SKILLS_DIR, s)),
 		next: ['zig build run', 'zig build test'],
 	}
 }
