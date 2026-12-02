@@ -9,9 +9,14 @@ export const REPO = join(import.meta.dir, '..')
 const ENTRY = join(REPO, 'src', 'main.ts')
 const GOLDEN = join(REPO, 'test', 'golden')
 
-export async function zigdoc(args: string[], cwd = REPO) {
+export async function zigdoc(
+	args: string[],
+	cwd = REPO,
+	env: Record<string, string> = {},
+) {
 	const proc = Bun.spawn(['bun', 'run', ENTRY, ...args], {
 		cwd,
+		env: { ...process.env, ...env },
 		stdout: 'pipe',
 		stderr: 'pipe',
 	})
