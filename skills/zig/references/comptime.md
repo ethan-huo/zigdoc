@@ -30,6 +30,7 @@ const result = max(i32, 5, 10);  // T=i32 known at compile time
 ```
 
 A `comptime` parameter means:
+
 - At the callsite, the value must be known at compile time
 - In the function definition, the value is comptime-known
 
@@ -77,31 +78,31 @@ const config = parseConfig(@embedFile("config.json"));
 
 ### Builtins
 
-| Builtin | Purpose |
-|---------|---------|
-| `@typeInfo(T)` | Get type metadata as `std.lang.Type` (replaces deprecated `std.builtin.Type`) |
-| `@TypeOf(expr)` | Get type of expression |
-| `@typeName(T)` | Get type name as `[:0]const u8` |
-| `@hasDecl(T, name)` | Check if `T` has a **`pub`** declaration (`pub`-only in 0.17+) |
-| `@hasField(T, name)` | Check if type has field |
-| `@field(value, name)` | Access field by comptime-known name |
+| Builtin               | Purpose                                                                       |
+| --------------------- | ----------------------------------------------------------------------------- |
+| `@typeInfo(T)`        | Get type metadata as `std.lang.Type` (replaces deprecated `std.builtin.Type`) |
+| `@TypeOf(expr)`       | Get type of expression                                                        |
+| `@typeName(T)`        | Get type name as `[:0]const u8`                                               |
+| `@hasDecl(T, name)`   | Check if `T` has a **`pub`** declaration (`pub`-only in 0.17+)                |
+| `@hasField(T, name)`  | Check if type has field                                                       |
+| `@field(value, name)` | Access field by comptime-known name                                           |
 
 ### Type Reification Builtins (0.16+ / 0.17+ Signatures)
 
 `@Type` was removed in 0.16. Use dedicated builtins (note SoA field parameters matching `std.lang.Type` in 0.17+):
 
-| Builtin | Creates |
-|---------|---------|
-| `@Int(.signed, bits)` | Integer type (replaces `std.meta.Int`) |
-| `@Int(.unsigned, bits)` | Unsigned integer type |
-| `@Struct(layout, backing_int, field_names, field_types, field_attrs)` | Struct type (`std.lang.Type.Struct.FieldAttributes`) |
-| `@Union(layout, tag_type, field_names, field_types, field_attrs)` | Union type (`std.lang.Type.Union.FieldAttributes`) |
-| `@Enum(tag_type, mode, field_names, field_values)` | Enum type (`mode: .exhaustive` / `.nonexhaustive`) |
-| `@Pointer(size, attrs, Child, sentinel)` | Pointer type (`attrs: std.lang.Type.Pointer.Attributes`) |
-| `@Fn(param_types, param_attrs, ReturnType, attrs)` | Function type (`ParamAttributes`, `Attributes`) |
-| `@Tuple(&.{ T1, T2, ... })` | Tuple type (replaces `std.meta.Tuple`) |
-| `@EnumLiteral()` | Enum literal type |
-| `@SpirvType(options)` | SPIR-V type (`.sampler`, `.image`, `.sampled_image`, `.runtime_array`; 0.17+) |
+| Builtin                                                               | Creates                                                                       |
+| --------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `@Int(.signed, bits)`                                                 | Integer type (replaces `std.meta.Int`)                                        |
+| `@Int(.unsigned, bits)`                                               | Unsigned integer type                                                         |
+| `@Struct(layout, backing_int, field_names, field_types, field_attrs)` | Struct type (`std.lang.Type.Struct.FieldAttributes`)                          |
+| `@Union(layout, tag_type, field_names, field_types, field_attrs)`     | Union type (`std.lang.Type.Union.FieldAttributes`)                            |
+| `@Enum(tag_type, mode, field_names, field_values)`                    | Enum type (`mode: .exhaustive` / `.nonexhaustive`)                            |
+| `@Pointer(size, attrs, Child, sentinel)`                              | Pointer type (`attrs: std.lang.Type.Pointer.Attributes`)                      |
+| `@Fn(param_types, param_attrs, ReturnType, attrs)`                    | Function type (`ParamAttributes`, `Attributes`)                               |
+| `@Tuple(&.{ T1, T2, ... })`                                           | Tuple type (replaces `std.meta.Tuple`)                                        |
+| `@EnumLiteral()`                                                      | Enum literal type                                                             |
+| `@SpirvType(options)`                                                 | SPIR-V type (`.sampler`, `.image`, `.sampled_image`, `.runtime_array`; 0.17+) |
 
 Error sets **cannot be reified**—use `error{ Foo, Bar }` syntax directly.
 
@@ -133,6 +134,7 @@ const fn_info = @typeInfo(@TypeOf(myFn)).@"fn";
 ### Common Type Info Fields (SoA in 0.17+)
 
 **Struct:**
+
 ```zig
 const info = @typeInfo(MyStruct).@"struct";
 // info.field_names: []const [:0]const u8
@@ -144,6 +146,7 @@ const info = @typeInfo(MyStruct).@"struct";
 ```
 
 **Union:**
+
 ```zig
 const info = @typeInfo(MyUnion).@"union";
 // info.tag_type: ?type (null if untagged)
@@ -155,6 +158,7 @@ const info = @typeInfo(MyUnion).@"union";
 ```
 
 **Enum:**
+
 ```zig
 const info = @typeInfo(MyEnum).@"enum";
 // info.tag_type: type (backing integer)
@@ -198,15 +202,15 @@ fn hasField(comptime T: type, comptime name: []const u8) bool {
 
 // Computation in comptime block
 fn sumComptime(comptime values: []const i32) i32 {
-    comptime {
+    return comptime blk: {
         var sum: i32 = 0;
         for (values) |v| sum += v;
-        return sum;
-    }
+        break :blk sum;
+    };
 }
 ```
 
-**Verified in stdlib:** `std/Build.zig:1953`
+**Verified in stdlib:** `std/Build.zig:1928`
 
 ### inline for
 
@@ -236,17 +240,17 @@ fn eqlAny(comptime T: type, a: T, b: T) bool {
 }
 ```
 
-**Verified in stdlib:** `std/meta.zig:27`, `compiler_rt/fmax.zig:63`
+**Verified in stdlib:** `std/meta.zig:239`, `compiler_rt/fmax.zig:72`
 
 ### Decision Table
 
-| Need | Use | Reason |
-|------|-----|--------|
-| Return value from loop | `comptime for` | Only comptime allows `break` with value |
-| Access runtime values in body | `inline for` | Comptime can't see runtime |
-| Type-level computation only | `comptime for` | Clearer intent, no code gen |
-| Generate code per iteration | `inline for` | Each iteration = separate code |
-| Normal runtime iteration | regular `for` | No unrolling needed |
+| Need                          | Use            | Reason                                  |
+| ----------------------------- | -------------- | --------------------------------------- |
+| Return value from loop        | `comptime for` | Only comptime allows `break` with value |
+| Access runtime values in body | `inline for`   | Comptime can't see runtime              |
+| Type-level computation only   | `comptime for` | Clearer intent, no code gen             |
+| Generate code per iteration   | `inline for`   | Each iteration = separate code          |
+| Normal runtime iteration      | regular `for`  | No unrolling needed                     |
 
 ---
 
@@ -303,7 +307,7 @@ pub fn example() void {
 }
 ```
 
-**Verified in stdlib:** `std/math.zig:708`, `std/log.zig:122`
+**Verified in stdlib:** `std/math.zig:249`, `std/log.zig:70`
 
 ---
 
@@ -474,7 +478,7 @@ Zig's comptime is deliberately constrained for cross-compilation safety and code
 
 ```zig
 // This reflects TARGET, not host
-const is_64bit = comptime @sizeOf(usize) == 8;
+const is_64bit = @sizeOf(usize) == 8;
 
 // Use build.zig for host detection
 // build.zig runs as a program and can query host
@@ -532,26 +536,27 @@ fn addMethod(comptime T: type, comptime name: []const u8, impl: anytype) type { 
 
 ### Summary Table
 
-| Want to do | Comptime? | Alternative / Builtin |
-|------------|-----------|-------------|
-| Type reflection | Yes | `@typeInfo`, `@TypeOf` |
-| Create integer type | Yes | `@Int(.unsigned, bits)` |
-| Create tuple type | Yes | `@Tuple(&.{ T1, T2 })` |
-| Create struct type | Yes | `@Struct(layout, backing_int, names, types, attrs)` |
-| Create union type | Yes | `@Union(layout, tag_type, names, types, attrs)` |
-| Create enum type | Yes | `@Enum(tag_type, mode, names, values)` |
-| Create SPIR-V type | Yes | `@SpirvType(options)` |
-| Create error set | Yes | `error{ Foo, Bar }` literal — no builtin |
-| Return types from functions | Yes | Return struct from function |
-| Add methods to types | No | Define in type definition |
-| Read files | No | `@embedFile` or build.zig |
-| Syscalls | No | build.zig runs as program |
-| Parse strings to code | No | Parse to data structures |
-| Host detection | No | Build system queries |
+| Want to do                  | Comptime? | Alternative / Builtin                               |
+| --------------------------- | --------- | --------------------------------------------------- |
+| Type reflection             | Yes       | `@typeInfo`, `@TypeOf`                              |
+| Create integer type         | Yes       | `@Int(.unsigned, bits)`                             |
+| Create tuple type           | Yes       | `@Tuple(&.{ T1, T2 })`                              |
+| Create struct type          | Yes       | `@Struct(layout, backing_int, names, types, attrs)` |
+| Create union type           | Yes       | `@Union(layout, tag_type, names, types, attrs)`     |
+| Create enum type            | Yes       | `@Enum(tag_type, mode, names, values)`              |
+| Create SPIR-V type          | Yes       | `@SpirvType(options)`                               |
+| Create error set            | Yes       | `error{ Foo, Bar }` literal — no builtin            |
+| Return types from functions | Yes       | Return struct from function                         |
+| Add methods to types        | No        | Define in type definition                           |
+| Read files                  | No        | `@embedFile` or build.zig                           |
+| Syscalls                    | No        | build.zig runs as program                           |
+| Parse strings to code       | No        | Parse to data structures                            |
+| Host detection              | No        | Build system queries                                |
 
 ### Design Rationale
 
 These constraints ensure:
+
 1. **Cross-compilation works** - comptime sees target, not host
 2. **Code is readable** - no hidden code generation
 3. **Builds are reproducible** - no I/O side effects

@@ -36,18 +36,18 @@ Zig's core memory principle: **no hidden allocations, no hidden control flow**.
 
 ## Allocator Types & When to Use
 
-| Allocator | Use Case | Tradeoff |
-|-----------|----------|----------|
-| `std.heap.page_allocator` | Backing allocator, large blocks | Slow, wastes memory (page-granularity) |
-| `std.heap.ArenaAllocator` | Short-lived bulk allocations (per-request, per-algorithm) | Fast alloc, no individual free, bulk deinit; **thread-safe and lock-free in 0.16+** |
-| `std.heap.SafeAllocator` (replaces deprecated `DebugAllocator` in 0.17) | Development/testing | Thread-safe; no immediate reuse; detects double-free, races, canary mismatches, leaks |
-| `std.heap.BufferFirstAllocator` (replaces removed `StackFallbackAllocator` in 0.17) | Caller buffer (stack) with heap fallback | Needs backing allocator if buffer overflows |
-| `std.heap.FixedBufferAllocator` | Bounded, stack-sized, zero-heap | Fixed capacity, fails on overflow |
-| `std.heap.MemoryPool(T)` | High-frequency create/destroy of single type | Fast via free-list reuse; type must be >= pointer size |
-| `std.heap.memory_pool.Aligned` / `std.heap.memory_pool.Extra` | Custom-aligned / extra-data pools (`*Managed` removed in 0.17) | Explicit alignment or payload |
-| `std.heap.c_allocator` | C interop, when you need malloc/free | No safety checks |
-| `std.testing.allocator` | Unit tests | Auto leak detection on scope exit |
-| `std.testing.io` | I/O testing | Test reader/writer helpers for testing I/O code without real files |
+| Allocator                                                                           | Use Case                                                       | Tradeoff                                                                              |
+| ----------------------------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `std.heap.page_allocator`                                                           | Backing allocator, large blocks                                | Slow, wastes memory (page-granularity)                                                |
+| `std.heap.ArenaAllocator`                                                           | Short-lived bulk allocations (per-request, per-algorithm)      | Fast alloc, no individual free, bulk deinit; **thread-safe and lock-free in 0.16+**   |
+| `std.heap.SafeAllocator` (replaces deprecated `DebugAllocator` in 0.17)             | Development/testing                                            | Thread-safe; no immediate reuse; detects double-free, races, canary mismatches, leaks |
+| `std.heap.BufferFirstAllocator` (replaces removed `StackFallbackAllocator` in 0.17) | Caller buffer (stack) with heap fallback                       | Needs backing allocator if buffer overflows                                           |
+| `std.heap.FixedBufferAllocator`                                                     | Bounded, stack-sized, zero-heap                                | Fixed capacity, fails on overflow                                                     |
+| `std.heap.MemoryPool(T)`                                                            | High-frequency create/destroy of single type                   | Fast via free-list reuse; `.empty` init, allocator passed to `create`/`deinit`        |
+| `std.heap.memory_pool.Aligned` / `std.heap.memory_pool.Extra`                       | Custom-aligned / extra-data pools (`*Managed` removed in 0.17) | Explicit alignment or payload                                                         |
+| `std.heap.c_allocator`                                                              | C interop, when you need malloc/free                           | No safety checks                                                                      |
+| `std.testing.allocator`                                                             | Unit tests                                                     | Auto leak detection on scope exit                                                     |
+| `std.testing.io`                                                                    | I/O testing                                                    | `Io` instance for tests of code that takes an `Io` parameter                          |
 
 ### Decision Flow
 
@@ -242,14 +242,14 @@ entry.* = new_value;  // DANGLING: entry pointer invalidated by put
 
 ### When Slices Become Invalid
 
-| Operation | Invalidates |
-|-----------|-------------|
-| `ArrayList.append` / `appendSlice` | All existing `items` slices and pointers |
-| `ArrayList.resize` / `ensureTotalCapacity` | All existing slices if realloc occurs |
-| `HashMap.put` / `getOrPut` | All `getPtr` results, iterator pointers |
-| `HashMap.remove` | The specific entry's pointer |
-| `ArenaAllocator.deinit` / `reset` | ALL memory allocated from this arena |
-| `MutableFst.addState` / `addArc` | Arc slices from `fst.arcs(s)` |
+| Operation                                  | Invalidates                              |
+| ------------------------------------------ | ---------------------------------------- |
+| `ArrayList.append` / `appendSlice`         | All existing `items` slices and pointers |
+| `ArrayList.resize` / `ensureTotalCapacity` | All existing slices if realloc occurs    |
+| `HashMap.put` / `getOrPut`                 | All `getPtr` results, iterator pointers  |
+| `HashMap.remove`                           | The specific entry's pointer             |
+| `ArenaAllocator.deinit` / `reset`          | ALL memory allocated from this arena     |
+| `MutableFst.addState` / `addArc`           | Arc slices from `fst.arcs(s)`            |
 
 ### Generation Counter Pattern (Used in libfst)
 
@@ -413,9 +413,9 @@ Automatically detects leaks when the test scope exits:
 ```zig
 test "no leaks" {
     const allocator = std.testing.allocator;  // panics on leak
-    var list = std.ArrayList(u8).init(allocator);
-    defer list.deinit();
-    try list.append(42);
+    var list: std.ArrayList(u8) = .empty;
+    defer list.deinit(allocator);
+    try list.append(allocator, 42);
 }
 ```
 
@@ -430,6 +430,7 @@ const allocator = safe.allocator();
 ```
 
 Guarantees:
+
 - `deinit` reports all leaks and frees all backing memory
 - Double-free and concurrent alloc/free/resize races panic or segfault
 - Most use-after-free writes segfault or panic (backing memory is not reused while live)
@@ -463,34 +464,34 @@ test "all allocation failures handled" {
 
 ### Zig Catches (Runtime, Debug Builds)
 
-| Check | Example |
-|-------|---------|
-| Array/slice bounds | `slice[i]` where `i >= len` |
-| Null pointer deref | `optional.?` when null |
-| Integer overflow | `a + b` overflows u32 |
+| Check               | Example                         |
+| ------------------- | ------------------------------- |
+| Array/slice bounds  | `slice[i]` where `i >= len`     |
+| Null pointer deref  | `optional.?` when null          |
+| Integer overflow    | `a + b` overflows u32           |
 | Alignment violation | `@ptrCast` with wrong alignment |
-| Unreachable reached | `unreachable` executed |
-| Stack overflow | Deep recursion |
+| Unreachable reached | `unreachable` executed          |
+| Stack overflow      | Deep recursion                  |
 | Undefined value use | Reading `= undefined` variables |
 
 ### Zig Does NOT Catch
 
-| Bug | Description |
-|-----|-------------|
-| Use-after-free | Accessing freed heap memory |
-| Dangling stack pointers | Returning &local from function |
-| Iterator invalidation | Holding slice across container mutation |
-| Data races | Concurrent mutation without synchronization |
-| Logical double-free | Freeing same pointer from two owners |
-| Memory leaks | Forgetting to free (except with testing.allocator) |
+| Bug                     | Description                                        |
+| ----------------------- | -------------------------------------------------- |
+| Use-after-free          | Accessing freed heap memory                        |
+| Dangling stack pointers | Returning &local from function                     |
+| Iterator invalidation   | Holding slice across container mutation            |
+| Data races              | Concurrent mutation without synchronization        |
+| Logical double-free     | Freeing same pointer from two owners               |
+| Memory leaks            | Forgetting to free (except with testing.allocator) |
 
 ### Mitigation Strategies for libfst
 
-| Risk | Mitigation |
-|------|-----------|
-| Stale arc slices | Generation counter on MutableFst |
-| Temp allocation leaks | Arena per algorithm |
-| C API double-free/UAF | Handle table (u32 indices, not pointers) |
+| Risk                     | Mitigation                                  |
+| ------------------------ | ------------------------------------------- |
+| Stale arc slices         | Generation counter on MutableFst            |
+| Temp allocation leaks    | Arena per algorithm                         |
+| C API double-free/UAF    | Handle table (u32 indices, not pointers)    |
 | Contiguous layout safety | Frozen Fst is immutable, index-based access |
 
 ---
@@ -498,11 +499,13 @@ test "all allocation failures handled" {
 ## Sources
 
 ### Core / Official
+
 - [Zig Language Reference - Memory](https://ziglang.org/documentation/master/)
 - [zig.guide - Allocators](https://zig.guide/standard-library/allocators/)
 - [zighelp.org - Standard Patterns](https://zighelp.org/chapter-2/)
 
 ### Karl Seguin (openmymind.net) — Practical Patterns
+
 - [Leveraging Zig's Allocators](https://www.openmymind.net/Leveraging-Zigs-Allocators/) — Arena reuse, FallbackAllocator
 - [Zig Dangling Pointers](https://www.openmymind.net/Zig-Dangling-Pointers/) — Stack escape, arena pointer bugs
 - [Be Careful When Assigning ArenaAllocators](https://www.openmymind.net/Be-Careful-When-Assigning-ArenaAllocators/) — Copy semantics pitfall
@@ -513,10 +516,12 @@ test "all allocation failures handled" {
 - [Heap Memory & Allocators](https://www.openmymind.net/learning_zig/heap_memory/) — Intro tutorial
 
 ### Critical Analysis
+
 - [How (memory) safe is zig? — scattered-thoughts.net](https://www.scattered-thoughts.net/writing/how-safe-is-zig/) — Zig vs Rust safety comparison
 - [Zig defer Patterns — matklad](https://matklad.github.io/2024/03/21/defer-patterns.html) — Advanced defer, anti-RAII insight
 
 ### Community
+
 - [Zig Bits 0x1: Returning slices — Orhun](https://blog.orhun.dev/zig-bits-01/) — Dangling slice returns
 - [Zig Bits 0x2: Defeating memory leaks — Orhun](https://blog.orhun.dev/zig-bits-02/) — defer/errdefer
 - [Cool Zig Patterns: Gotta alloc fast — zig.news](https://zig.news/xq/cool-zig-patterns-gotta-alloc-fast-23h) — MemoryPool, allocation speed
@@ -525,6 +530,7 @@ test "all allocation failures handled" {
 - [checkAllAllocationFailures — ryanliptak.com](https://www.ryanliptak.com/blog/zig-intro-to-check-all-allocation-failures/)
 
 ### Andrew Kelley / Core Team
+
 - [Introduction to Zig — andrewkelley.me](https://andrewkelley.me/post/intro-to-zig.html) — No hidden allocations
 - [Practical Data-Oriented Design talk](https://www.josherich.me/podcast/andrew-kelley-practical-data-oriented-design-dod) — Alignment, cache-friendly layout
 - [zig-general-purpose-allocator — GitHub](https://github.com/andrewrk/zig-general-purpose-allocator) — GPA design rationale

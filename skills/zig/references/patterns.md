@@ -5,6 +5,7 @@ Comprehensive patterns for writing idiomatic Zig code. This reference contains b
 ## Table of Contents
 
 ### Quick Patterns
+
 - [Memory and Allocators](#memory-and-allocators)
 - [File I/O](#file-io)
 - [HTTP Client](#http-client)
@@ -13,6 +14,7 @@ Comprehensive patterns for writing idiomatic Zig code. This reference contains b
 - [Build System Patterns](#build-system-patterns)
 
 ### Idiomatic Code Patterns
+
 - [I. Syntax Patterns](#i-syntax-patterns)
   - [Closure Pattern](#closure-pattern)
   - [Context Pattern](#context-pattern)
@@ -62,6 +64,7 @@ Comprehensive patterns for writing idiomatic Zig code. This reference contains b
 > **Naming convention:** Name allocators by their memory contract (`gpa`, `arena`, `scratch`) not generically as `allocator`. See [Allocator Selection](std-allocators.md) for details.
 
 #### Allocator Setup
+
 ```zig
 // Safe allocator (development - detects leaks, races, canary mismatches)
 // Replaces deprecated DebugAllocator / GeneralPurposeAllocator in 0.17
@@ -81,6 +84,7 @@ const allocator = fba.allocator();
 ```
 
 #### Allocation Patterns
+
 ```zig
 // Single item
 const ptr = try allocator.create(T);
@@ -100,6 +104,7 @@ defer allocator.free(copy);
 All file I/O requires an `io` parameter in 0.16+. Use `zigdoc std.Io.Dir` and `zigdoc std.Io.File` for API details.
 
 #### Reading Files
+
 ```zig
 const file = try std.Io.Dir.cwd().openFile(io, "data.txt", .{});
 defer file.close(io);
@@ -115,6 +120,7 @@ while (try r.takeDelimiter('\n')) |line| {
 ```
 
 #### Writing Files
+
 ```zig
 const file = try std.Io.Dir.cwd().createFile(io, "out.txt", .{});
 defer file.close(io);
@@ -128,6 +134,7 @@ try writer.flush();
 ```
 
 #### Stdout/Stderr
+
 ```zig
 // Simple output
 try std.Io.File.stdout().writeStreamingAll(io, "Output\n");
@@ -148,6 +155,7 @@ Use `zigdoc std.http.Client` for full API documentation. HTTP client now require
 ### JSON
 
 #### Parsing
+
 ```zig
 const Config = struct {
     name: []const u8,
@@ -160,8 +168,9 @@ const config = parsed.value;
 ```
 
 #### Stringifying
+
 ```zig
-const json = try std.json.stringifyAlloc(allocator, config, .{});
+const json = try std.json.Stringify.valueAlloc(allocator, config, .{});
 defer allocator.free(json);
 ```
 
@@ -187,6 +196,7 @@ test "with allocator" {
 ### Build System Patterns
 
 #### Basic Executable
+
 ```zig
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
@@ -209,12 +219,14 @@ pub fn build(b: *std.Build) void {
 ```
 
 #### Adding Dependencies
+
 ```zig
 const dep = b.dependency("pkg_name", .{ .target = target, .optimize = optimize });
 exe.root_module.addImport("pkg_name", dep.module("module_name"));
 ```
 
 #### Library + Executable
+
 ```zig
 const lib_mod = b.createModule(.{
     .root_source_file = b.path("src/lib.zig"),
@@ -234,6 +246,7 @@ const exe = b.addExecutable(.{
 ```
 
 #### Tests
+
 ```zig
 const tests = b.addTest(.{
     .root_module = b.createModule(.{
@@ -255,7 +268,8 @@ These patterns are extracted from the Zig standard library (0.17.x) and represen
 ### I. Syntax Patterns
 
 #### Closure Pattern
-Use a local struct with `@fieldParentPtr` to capture context when you need a function pointer with associated state.
+
+Use a local struct with `@fieldParentPtr` to capture context when you need a function pointer with associated state. (Adapted from the former `std.Thread.Pool`, which is gone in 0.17; `Pool`, `Runnable` and `WaitGroup` below are illustrative, not std names.)
 
 ```zig
 pub fn spawnWg(pool: *Pool, wait_group: *WaitGroup, comptime func: anytype, args: anytype) void {
@@ -289,7 +303,8 @@ pub fn spawnWg(pool: *Pool, wait_group: *WaitGroup, comptime func: anytype, args
 **When to use:** Thread pools, callbacks, event handlers—anywhere you need a function pointer but also need captured state.
 
 #### Context Pattern
-Parameterize a generic type with *behavior*, not just data types. A context struct bundles related operations that the generic type calls at runtime, allowing callers to customize how the type operates.
+
+Parameterize a generic type with _behavior_, not just data types. A context struct bundles related operations that the generic type calls at runtime, allowing callers to customize how the type operates.
 
 **The principle:** When a generic type needs to perform operations that depend on how the caller wants to use it (comparison, hashing, ordering, formatting), accept a `Context` type parameter. The context provides methods the generic calls internally.
 
@@ -308,13 +323,13 @@ pub fn SortedSet(comptime T: type, comptime Context: type) type {
             return false;
         }
 
-        pub fn insert(self: *@This(), value: T) !void {
+        pub fn insert(self: *@This(), gpa: Allocator, value: T) !void {
             if (!self.contains(value)) {
                 // Use context's lessThan for sorted insertion
                 const pos = for (self.items.items, 0..) |item, i| {
                     if (self.ctx.lessThan(value, item)) break i;
                 } else self.items.items.len;
-                try self.items.insert(pos, value);
+                try self.items.insert(gpa, pos, value);
             }
         }
     };
@@ -322,6 +337,7 @@ pub fn SortedSet(comptime T: type, comptime Context: type) type {
 ```
 
 **Stateless context** - when behavior doesn't need configuration, `self` is unused:
+
 ```zig
 // Case-sensitive string comparison (no state needed)
 const CaseSensitive = struct {
@@ -340,6 +356,7 @@ var set: SortedSet([]const u8, CaseSensitive) = .{
 ```
 
 **Stateful context** - when behavior needs configuration:
+
 ```zig
 // Floating-point comparison with configurable tolerance
 const ApproxEql = struct {
@@ -364,6 +381,7 @@ var loose: SortedSet(f64, ApproxEql) = .{
 ```
 
 **Standard library example** - HashMap requires `hash` and `eql`:
+
 ```zig
 // Case-insensitive string keys
 const CaseInsensitive = struct {
@@ -381,17 +399,20 @@ const Headers = std.HashMap([]const u8, []const u8, CaseInsensitive, 80);
 ```
 
 **When to use:**
+
 - Your generic type needs customizable comparison, hashing, ordering, or formatting
 - Different use cases need different behavior for the same data type
 - You want compile-time polymorphism without runtime vtable overhead
 
 **Design guidelines:**
+
 - Document which methods the context must provide
 - Use `_: @This()` for stateless contexts (optimizer eliminates the parameter)
 - Store `ctx: Context` as a field when the generic needs to call methods later
 - Consider providing a default context type for common cases
 
 #### Pointer Size Type Selection
+
 Use `switch (@sizeOf(usize))` to select platform-appropriate types at compile time.
 
 ```zig
@@ -411,6 +432,7 @@ pub const Ehdr = switch (@sizeOf(usize)) {
 **When to use:** FFI with C libraries, ELF parsing, or any code that needs different types for 32-bit vs 64-bit platforms.
 
 #### Default Arguments via Options Struct
+
 Use a struct with default field values to simulate optional/default function arguments.
 
 ```zig
@@ -421,20 +443,22 @@ pub const Options = struct {
     growable: bool = true,
 };
 
-pub fn MemoryPoolExtra(comptime Item: type, comptime pool_options: Options) type {
+// std.heap.memory_pool.Extra
+pub fn Extra(comptime Item: type, comptime pool_options: Options) type {
     return struct {
         // Implementation uses pool_options.alignment, pool_options.growable
     };
 }
 
 // Usage:
-const Pool1 = MemoryPoolExtra(u32, .{});  // All defaults
-const Pool2 = MemoryPoolExtra(u32, .{ .growable = false });  // Override one
+const Pool1 = Extra(u32, .{});  // All defaults
+const Pool2 = Extra(u32, .{ .growable = false });  // Override one
 ```
 
 **When to use:** Functions with many optional parameters, builder patterns, configuration structs.
 
 #### Side Computation Block
+
 Use labeled blocks to perform intermediate calculations with a clear scope boundary.
 
 ```zig
@@ -457,6 +481,7 @@ const total_len = blk: {
 **When to use:** Complex expressions that need temporary variables, when you want to limit variable scope.
 
 #### Destructuring Assignment
+
 Unpack tuples, arrays, and vectors into individual variables.
 
 ```zig
@@ -476,12 +501,13 @@ fn swizzleRgbaToBgra(rgba: [4]u8) [4]u8 {
 const first, _, const third, _ = some_array;
 
 // Works with comptime
-comptime const x, const y = .{ 1, 2 };
+const x, const y = comptime .{ 1, 2 };
 ```
 
 **When to use:** Multiple return values, array element extraction, SIMD vector unpacking.
 
 #### Hashed Mappings Storage
+
 Use multiple `AutoArrayHashMapUnmanaged` fields when storing complex interned data.
 
 ```zig
@@ -503,6 +529,7 @@ attributes_indices: std.ArrayListUnmanaged(u32),
 **When to use:** Interning strings/symbols, IR builders, AST storage, deduplication with stable indices.
 
 #### Module-wide Overridable Options
+
 Use `@import("root")` to allow users to customize library behavior.
 
 ```zig
@@ -526,6 +553,7 @@ pub const std_options: std.Options = .{
 **When to use:** Library configuration, logging levels, feature flags that users can customize.
 
 #### Self-referential Type Alias
+
 Use `const Self = @This();` inside a struct for self-reference.
 
 ```zig
@@ -559,17 +587,18 @@ pub const PaxIterator = struct {
 **When to use:** Generic types where `Self` is used multiple times. Avoid in non-generic structs where it adds no value.
 
 #### Variable Struct Initialization
+
 Use `pub const init: T = .{...};` for default/initial values.
 
 ```zig
 // GOOD: Named constant with explicit type
 pub const Recursive = struct {
-    mutex: Mutex,
+    mutex: std.Io.Mutex,
     thread_id: std.Thread.Id,
     lock_count: usize,
 
     pub const init: Recursive = .{
-        .mutex = .{},
+        .mutex = .init,
         .thread_id = invalid_thread_id,
         .lock_count = 0,
     };
@@ -579,12 +608,13 @@ pub const Recursive = struct {
 var rec: Recursive = Recursive.init;
 
 // ANTI-PATTERN: Using T{} syntax (older style)
-var mutex = Mutex{};  // Works but .{} is preferred
+var mutex = std.Io.Mutex{ .state = .init(.unlocked) };  // Works but `.init` is preferred
 ```
 
 **When to use:** Types with meaningful default states, especially when zero-initialization isn't appropriate.
 
 #### Return Value Struct Initialization
+
 Return `.{...}` directly instead of creating named locals.
 
 ```zig
@@ -613,6 +643,7 @@ pub fn getEntryAdapted(self: Self, key: anytype, ctx: anytype) ?Entry {
 ### II. Polymorphism Patterns
 
 #### Duck Typing
+
 Use `anytype` parameters with compile-time interface checking.
 
 ```zig
@@ -634,6 +665,7 @@ sort(i32, &items, {}, struct {
 **When to use:** Callbacks, comparators, iterators—when the exact type doesn't matter, only its capabilities.
 
 #### Generic Type
+
 Return a parameterized struct from a function.
 
 ```zig
@@ -660,6 +692,7 @@ const MyMap = HashMap([]const u8, u32, std.hash_map.StringContext, 80);
 **When to use:** Data structures, containers, any reusable component parameterized by types.
 
 #### Generic Function
+
 Use `comptime T: type` for functions operating on any type.
 
 ```zig
@@ -678,6 +711,7 @@ const all_space = std.mem.allEqual(u8, text, ' ');
 **When to use:** Utility functions, algorithms that work on any type with certain properties.
 
 #### Basic Type Formatting
+
 Built-in format specifiers for `std.fmt.print`.
 
 ```zig
@@ -695,19 +729,20 @@ try w.print("{t}", .{MyEnum.foo}); // "foo"
 try w.print("{d} {b} {o}", .{10, 10, 10}); // "10 1010 12"
 
 // e: scientific notation
-try w.print("{e}", .{1234.5});    // "1.2345e+03"
+try w.print("{e}", .{1234.5});    // "1.2345e3"
 
 // c: ASCII character, u: UTF-8 codepoint
 try w.print("{c} {u}", .{65, 0x1F600}); // "A 😀"
 
-// D: duration (nanoseconds)
-try w.print("{D}", .{3_661_001_000_000}); // "1h1m1.001s"
+// f with std.Io.Duration: duration (the old {D} specifier is gone)
+try w.print("{f}", .{std.Io.Duration.fromNanoseconds(3_661_001_000_000)}); // "1h1m1.001s"
 
 // B/Bi: bytes in SI/IEC units
 try w.print("{B} {Bi}", .{1536, 1536}); // "1.536kB 1.5KiB"
 ```
 
 #### Custom Type Formatting
+
 Implement `format` method for custom types.
 
 ```zig
@@ -733,6 +768,7 @@ try stdout.print("{f}", .{version});
 **When to use:** Any type that needs custom string representation.
 
 #### Custom Type JSON
+
 Implement `jsonParse`, `jsonParseFromValue`, and `jsonStringify` for JSON support.
 
 ```zig
@@ -773,6 +809,7 @@ pub fn ArrayHashMap(comptime T: type) type {
 **When to use:** Types with non-trivial JSON representation, maps with dynamic keys.
 
 #### Compile-time Implementation Switching
+
 Select platform-specific implementations at compile time.
 
 ```zig
@@ -799,6 +836,7 @@ pub const pid_t = system.pid_t;
 **When to use:** Cross-platform code, OS-specific syscall wrappers, CPU architecture selection.
 
 #### Dynamic Dispatch (Fat Pointer)
+
 Use `ptr: *anyopaque` with `vtable: *const VTable` for runtime polymorphism.
 
 ```zig
@@ -821,6 +859,7 @@ const Allocator = struct {
 **When to use:** Allocators, I/O interfaces, plugin systems—when you need runtime polymorphism and can't use comptime generics.
 
 #### Static Dispatch (Tagged Union with inline switch)
+
 Use tagged unions with `inline else` for compile-time generated dispatch.
 
 ```zig
@@ -860,6 +899,7 @@ fn len(any: AnySlice) usize {
 ### III. Safety Patterns
 
 #### Diagnostics
+
 Use an optional diagnostics struct to provide detailed error information.
 
 ```zig
@@ -894,7 +934,7 @@ pub fn parse(args: ParseOptions) !Query {
 
 #### Index-Based Data Structures
 
-Zig enums are strongly-typed integer constants. By default, the compiler chooses a minimal backing type, but you can specify one explicitly with `enum(u32)`. Adding a trailing `_` field makes the enum *non-exhaustive*: any value of the backing type becomes valid, not just named members. This means `enum(u32) { _ }` is effectively "u32, but a distinct type"—the compiler won't implicitly convert between different enum types even if they share the same backing integer.
+Zig enums are strongly-typed integer constants. By default, the compiler chooses a minimal backing type, but you can specify one explicitly with `enum(u32)`. Adding a trailing `_` field makes the enum _non-exhaustive_: any value of the backing type becomes valid, not just named members. This means `enum(u32) { _ }` is effectively "u32, but a distinct type"—the compiler won't implicitly convert between different enum types even if they share the same backing integer.
 
 Use this to create distinct index types that the type system can distinguish. This pattern prevents bugs from accidentally mixing up indices into different arrays or confusing semantically different integers.
 
@@ -929,12 +969,14 @@ const section = getSection(section_index);
 ```
 
 **Converting to/from the underlying integer:**
+
 ```zig
 const index: SectionIndex = @fromBackingInt(42);
 const raw: u32 = @backingInt(index);
 ```
 
 **Optional variants** - use a sentinel value for null representation:
+
 ```zig
 /// Index into `functions`, or null.
 const OptionalFunctionIndex = enum(u32) {
@@ -960,6 +1002,7 @@ const FunctionIndex = enum(u32) {
 ```
 
 **With sentinel states** - multiple special values:
+
 ```zig
 const Parent = enum(u8) {
     /// Unallocated storage.
@@ -979,12 +1022,14 @@ const Parent = enum(u8) {
 ```
 
 **When to use:**
+
 - Any index into an array/slice where you have multiple arrays
 - Handles, IDs, or tokens that should not be interchangeable
 - Any integer with semantic meaning that could be confused with other integers
 - Linkers, compilers, parsers, and any code managing multiple parallel data structures
 
 **Benefits:**
+
 - Compile-time detection of index mix-ups (otherwise painful runtime debugging)
 - Self-documenting code - the type name explains what the integer represents
 - Zero runtime cost - same representation as the underlying integer
@@ -1055,8 +1100,9 @@ pub const Tree = struct {
 ```
 
 This pattern mirrors `std.zig.Ast` from the Zig standard library:
-- `Ast.Node.Index` is `enum(u32) { _, }` (lines 3020-3035 in Ast.zig)
-- Node data accessed via `ast.nodes.get(index)`
+
+- `Ast.Node.Index` is `enum(u32) { _, }` (Ast.zig:2919-2934)
+- Node data accessed via `ast.nodeData(index)`
 - Optional indices use `maxInt` sentinel: `Ast.Node.OptionalIndex`
 
 **Index Ranges**
@@ -1128,15 +1174,17 @@ pub const NodePool = struct {
 ```
 
 **Stdlib examples of these patterns:**
-| Pattern | File | Description |
-|---------|------|-------------|
-| `Node.Index` | `Ast.zig:3020-3035` | Basic index type |
-| `Node.OptionalIndex` | `Ast.zig:3038-3050` | Optional with maxInt sentinel |
-| `Index.Range` | `Zoir.zig:151-159` | Contiguous index ranges |
-| Multiple sentinels | `Progress.zig:157-171` | `unused`, `none` states |
-| Accessor pattern | `Ast.zig:88-106` | `ast.nodes.get(index)` |
+
+| Pattern              | File                   | Description                   |
+| -------------------- | ---------------------- | ----------------------------- |
+| `Node.Index`         | `Ast.zig:2919-2934`    | Basic index type              |
+| `Node.OptionalIndex` | `Ast.zig:2937-2950`    | Optional with maxInt sentinel |
+| `Index.Range`        | `Zoir.zig:158-166`     | Contiguous index ranges       |
+| Multiple sentinels   | `Progress.zig:215-231` | `unused`, `none` states       |
+| Accessor pattern     | `Ast.zig:104-106`      | `ast.nodeData(index)`         |
 
 #### Error Payloads
+
 Use a tagged union to attach context to errors.
 
 ```zig
@@ -1175,6 +1223,7 @@ fn extract(d: *Diagnostics, ...) !void {
 **When to use:** Batch processing with multiple possible failures, when you need more context than error codes provide.
 
 #### Compile-time Assertion
+
 Use `comptime { assert(...); }` for compile-time invariant checking.
 
 ```zig
@@ -1193,6 +1242,7 @@ comptime {
 **When to use:** Size constraints, alignment requirements, invariants that must hold at compile time.
 
 #### Granular Error Handling
+
 Use exhaustive switch on specific error values for precise handling.
 
 ```zig
@@ -1214,6 +1264,7 @@ file.open() catch |err| switch (err) {
 **When to use:** When different errors need different handling, converting between error sets.
 
 #### Deallocated Memory Poisoning
+
 Set `self.* = undefined;` after deallocation to catch use-after-free.
 
 ```zig
@@ -1226,12 +1277,13 @@ pub fn deinit(self: *Self, gpa: Allocator) void {
 **When to use:** In `deinit` functions to help catch use-after-free bugs in debug builds. Zig writes `0xaa` bytes to undefined memory in debug mode.
 
 #### Deferred Resource Deinitialization
+
 Use `defer` for unconditional cleanup.
 
 ```zig
-fn doWork(self: *Self) void {
-    self.mutex.lock();
-    defer self.mutex.unlock();  // Always runs, even on error
+fn doWork(self: *Self, io: std.Io) !void {
+    try self.mutex.lock(io);
+    defer self.mutex.unlock(io);  // Always runs, even on error
 
     // ... work with locked resource
 }
@@ -1240,6 +1292,7 @@ fn doWork(self: *Self) void {
 **When to use:** Mutexes, file handles, any resource that must be released regardless of control flow.
 
 #### Error-deferred Resource Deinitialization
+
 Use `errdefer` for cleanup only on error paths.
 
 ```zig
@@ -1255,6 +1308,7 @@ pub fn put(self: *BufMap, key: []const u8, value: []const u8) !void {
 **When to use:** Partial initialization, multi-step construction where early steps need rollback on later failures.
 
 #### Compile-time Unreachable Switch Prong
+
 Use `else => comptime unreachable` for exhaustive compile-time switches.
 
 ```zig
@@ -1271,6 +1325,7 @@ fn shl(a: anytype, shift_amt: anytype) @TypeOf(a) {
 **When to use:** Generic functions where only certain type categories are valid.
 
 #### Compile-time Error Absence Guarantee
+
 Use `errdefer comptime unreachable;` to assert no errors can occur after a point.
 
 ```zig
@@ -1294,9 +1349,11 @@ fn spawnChild(self: *Child) !void {
 **When to use:** After point-of-no-return operations like fork(), to ensure subsequent code is truly infallible.
 
 #### Reserve-First Exception Safety
+
 When mutating data structures that can fail (e.g., growing arrays or hash maps), separate the fallible reservation phase from the infallible mutation phase. This ensures strong exception safety: if an error occurs, the object remains unchanged.
 
 **The pattern:**
+
 1. **Reserve** - Call `ensureUnusedCapacity` for all containers that will grow. These calls can fail but don't mutate data.
 2. **Mark boundary** - Use `errdefer comptime unreachable;` to assert no errors can occur after this point.
 3. **Mutate** - Use `*AssumeCapacity` methods which cannot fail.
@@ -1339,6 +1396,7 @@ pub fn internString(state: *State, gpa: Allocator, bytes: []const u8) !String {
 ```
 
 **Real-world example from HashMap.grow:**
+
 ```zig
 fn grow(self: *Self, allocator: Allocator, new_capacity: Size, ctx: Context) Allocator.Error!void {
     var map: Self = .{};
@@ -1360,11 +1418,13 @@ fn grow(self: *Self, allocator: Allocator, new_capacity: Size, ctx: Context) All
 ```
 
 **Exception safety levels:**
+
 - **Strong** (reserve-first): Object unchanged if error occurs
 - **Basic**: Object left in valid but different state
 - **None**: Object may be corrupted
 
 **When to use:**
+
 - Any function that must insert into multiple containers
 - Growing data structures where partial mutation would corrupt state
 - String/symbol interning (hash table + byte array)
@@ -1375,6 +1435,7 @@ fn grow(self: *Self, allocator: Allocator, new_capacity: Size, ctx: Context) All
 ### IV. Performance Patterns
 
 #### Big Struct Constant Pointer Passing
+
 Pass large structs by `*const` to avoid copies.
 
 ```zig
@@ -1394,6 +1455,7 @@ pub fn writeToStream(uri: *const Uri, writer: *Writer, flags: Format.Flags) Writ
 **When to use:** Structs larger than ~2 pointers that are read-only. The calling convention may copy small structs in registers anyway.
 
 #### Big Struct Constant Pointer Capturing
+
 Use `*const` in closures to avoid copying large captured values.
 
 ```zig
@@ -1412,6 +1474,7 @@ if (m.resolved_target) |*target| {  // *target is a pointer, not a copy
 ### V. Workarounds
 
 #### Inlined Loop with Runtime Logic
+
 When `inline for` doesn't work (e.g., modifying slice during iteration), use `comptime var` with `inline while`.
 
 ```zig

@@ -206,6 +206,7 @@ inline for (info.field_names, info.field_types) |field_name, field_type| {
 ```
 
 SoA field names on `std.lang.Type`:
+
 - `Struct`: `field_names: []const [:0]const u8`, `field_types: []const type`, `field_attrs: []const FieldAttributes`, `decl_names: []const [:0]const u8` (with `FieldAttributes.defaultValue(FieldType)`)
 - `Union`: `field_names`, `field_types`, `field_attrs: []const FieldAttributes`, `decl_names`
 - `Enum`: `tag_type`, `mode: Mode` (`.exhaustive` / `.nonexhaustive`), `field_names`, `field_values: []const comptime_int`, `decl_names`
@@ -273,7 +274,7 @@ const allocator = stack.allocator();
   - Pointer stability runtime checks added.
   - **Pitfall:** `list.toOwnedSlice(gpa)` transfers ownership of the slice and resets `list.items.len = 0` — always capture `const slice = try list.toOwnedSlice(gpa);` before passing `slice` onward (do not read `list.items` afterward).
 - **SILENT FOOTGUN — `std.mem.containsAtLeastScalar` argument swap:**
-  `containsAtLeastScalar2` replaced `containsAtLeastScalar`. If `T` is an integer, **existing calls still compile with wrong semantics**:
+  The argument order of `containsAtLeastScalar` changed (0.17.1 has no `containsAtLeastScalar2`). If `T` is an integer, **existing calls still compile with wrong semantics**:
   ```zig
   // 0.16: containsAtLeastScalar(u8, slice, min_count, elem)
   // 0.17: containsAtLeastScalar(u8, slice, elem, min_count)
@@ -354,7 +355,7 @@ const allocator = stack.allocator();
   - `b.dependOnDirectoryContents(lp)` / `b.dependOnDirectoryMetadata(lp)`
   - CLI override: `--cache-poison=pure|poisoned|disallowed|ignored`
 - **Package management moved into build system** (`zig build`, `zig fetch`, `zig init`, `zig libc`, `zig cache-cat`):
-  - `--pkg-path` and `ZIG_LOCAL_PKG_DIR` override local package directory.
+  - `--pkg-dir` (`zig build`/`zig fetch`) and `ZIG_LOCAL_PKG_DIR` override local package directory.
   - `zig fetch` writes to global cache only unless `--save` is passed (fixes `zig fetch .`).
   - `zig fmt --complexity` reports token & AST node counts.
 
@@ -363,6 +364,7 @@ const allocator = stack.allocator();
 ## 4. Zig 0.17.1 Highlights
 
 Zig **0.17.1** (2026-11-03) is a bug-fix release addressing 57+ issues reported against 0.17.0, focused on regressions and upgrade blockers:
+
 - Toolchain: LLVM 22.1.8, musl 1.2.5, glibc 2.44, Linux 7.2 headers, macOS 27.0 headers.
 - `SafeAllocator` self-deadlock on macOS arm64 fixed (`#37310`).
 - Mach-O duplicate `LC_LOAD_DYLIB` emission for repeated `-framework`/`-l` flags fixed (`#37357`).
