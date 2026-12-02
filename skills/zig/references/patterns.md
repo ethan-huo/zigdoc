@@ -1,6 +1,6 @@
 # Zig Patterns Reference
 
-Comprehensive patterns for writing idiomatic Zig code. This reference contains best practices extracted from the Zig standard library (0.16.x) and established community idioms.
+Comprehensive patterns for writing idiomatic Zig code. This reference contains best practices extracted from the Zig standard library (0.17.x) and established community idioms.
 
 ## Table of Contents
 
@@ -66,11 +66,11 @@ Comprehensive patterns for writing idiomatic Zig code. This reference contains b
 #### Allocator Setup
 
 ```zig
-// Debug allocator (development - detects leaks, use-after-free)
-// Note: GeneralPurposeAllocator is now an alias for DebugAllocator
-var gpa: std.heap.DebugAllocator(.{}) = .init;
-defer _ = gpa.deinit();
-const allocator = gpa.allocator();
+// Safe allocator (development - detects leaks, use-after-free)
+// 0.17: replaces DebugAllocator (deprecated) and GeneralPurposeAllocator (removed)
+var safe: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
+defer _ = safe.deinit(); // returns the number of leaked allocations
+const allocator = safe.allocator();
 
 // Arena (batch operations - free all at once)
 var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
@@ -101,7 +101,7 @@ defer allocator.free(copy);
 
 ### File I/O
 
-All file I/O requires an `io` parameter in 0.16. Use `zigdoc std.Io.Dir` and `zigdoc std.Io.File` for API details.
+All file I/O requires an `io` parameter (since 0.16). Use `zigdoc show std.Io.Dir` and `zigdoc show std.Io.File` for API details.
 
 #### Reading Files
 
@@ -150,7 +150,7 @@ try stdout_writer.flush();
 
 ### HTTP Client
 
-Use `zigdoc std.http.Client` for full API documentation. HTTP client now requires `io` parameter.
+Use `zigdoc show std.http.Client` for full API documentation. HTTP client now requires `io` parameter.
 
 ### JSON
 
@@ -170,7 +170,7 @@ const config = parsed.value;
 #### Stringifying
 
 ```zig
-const json = try std.json.stringifyAlloc(allocator, config, .{});
+const json = try std.json.Stringify.valueAlloc(allocator, config, .{});
 defer allocator.free(json);
 ```
 
@@ -263,13 +263,13 @@ b.step("test", "Run tests").dependOn(&run_tests.step);
 
 ## Idiomatic Code Patterns
 
-These patterns are extracted from the Zig standard library (0.16.x) and represent established idioms for writing clean, efficient Zig code.
+These patterns are extracted from the Zig standard library (0.17.x) and represent established idioms for writing clean, efficient Zig code.
 
 ### I. Syntax Patterns
 
 #### Closure Pattern
 
-Use a local struct with `@fieldParentPtr` to capture context when you need a function pointer with associated state.
+Use a local struct with `@fieldParentPtr` to capture context when you need a function pointer with associated state. (Adapted from the former `std.Thread.Pool`, which is gone in 0.17; `Pool`, `Runnable` and `WaitGroup` below are illustrative, not std names.)
 
 ```zig
 pub fn spawnWg(pool: *Pool, wait_group: *WaitGroup, comptime func: anytype, args: anytype) void {
@@ -323,13 +323,13 @@ pub fn SortedSet(comptime T: type, comptime Context: type) type {
             return false;
         }
 
-        pub fn insert(self: *@This(), value: T) !void {
+        pub fn insert(self: *@This(), gpa: Allocator, value: T) !void {
             if (!self.contains(value)) {
                 // Use context's lessThan for sorted insertion
                 const pos = for (self.items.items, 0..) |item, i| {
                     if (self.ctx.lessThan(value, item)) break i;
                 } else self.items.items.len;
-                try self.items.insert(pos, value);
+                try self.items.insert(gpa, pos, value);
             }
         }
     };
@@ -500,7 +500,7 @@ fn swizzleRgbaToBgra(rgba: [4]u8) [4]u8 {
 const first, _, const third, _ = some_array;
 
 // Works with comptime
-comptime const x, const y = .{ 1, 2 };
+const x, const y = comptime .{ 1, 2 };
 ```
 
 **When to use:** Multiple return values, array element extraction, SIMD vector unpacking.
@@ -728,13 +728,13 @@ try w.print("{t}", .{MyEnum.foo}); // "foo"
 try w.print("{d} {b} {o}", .{10, 10, 10}); // "10 1010 12"
 
 // e: scientific notation
-try w.print("{e}", .{1234.5});    // "1.2345e+03"
+try w.print("{e}", .{1234.5});    // "1.2345e3"
 
 // c: ASCII character, u: UTF-8 codepoint
 try w.print("{c} {u}", .{65, 0x1F600}); // "A 😀"
 
-// D: duration (nanoseconds)
-try w.print("{D}", .{3_661_001_000_000}); // "1h1m1.001s"
+// f with std.Io.Duration: duration (the old {D} specifier is gone)
+try w.print("{f}", .{std.Io.Duration.fromNanoseconds(3_661_001_000_000)}); // "1h1m1.001s"
 
 // B/Bi: bytes in SI/IEC units
 try w.print("{B} {Bi}", .{1536, 1536}); // "1.536kB 1.5KiB"
@@ -752,7 +752,7 @@ const Version = struct {
     pre: ?[]const u8 = null,
     build: ?[]const u8 = null,
 
-    // 0.16 signature: takes *std.Io.Writer, returns std.Io.Writer.Error!void
+    // Signature: takes *std.Io.Writer, returns std.Io.Writer.Error!void
     pub fn format(self: Version, w: *std.Io.Writer) std.Io.Writer.Error!void {
         try w.print("{d}.{d}.{d}", .{ self.major, self.minor, self.patch });
         if (self.pre) |pre| try w.print("-{s}", .{pre});
@@ -1090,8 +1090,8 @@ pub const Tree = struct {
         return self.nodes.get(@intFromEnum(node));
     }
 
-    /// Get mutable pointer to node data.
-    pub fn getPtr(self: *Tree, node: Node) *Node.Data {
+    /// Get mutable pointer to a node's tag (one field of the MultiArrayList).
+    pub fn getPtr(self: *Tree, node: Node) *Node.Tag {
         const slice = self.nodes.slice();
         return &slice.items(.tag)[@intFromEnum(node)];
     }
@@ -1100,8 +1100,8 @@ pub const Tree = struct {
 
 This pattern mirrors `std.zig.Ast` from the Zig standard library:
 
-- `Ast.Node.Index` is `enum(u32) { _, }` (lines 3020-3035 in Ast.zig)
-- Node data accessed via `ast.nodes.get(index)`
+- `Ast.Node.Index` is `enum(u32) { root = 0, _ }` (lines 2919-2935 in Ast.zig)
+- Node data accessed via accessors like `ast.nodeTag(index)` / `ast.nodeData(index)`
 - Optional indices use `maxInt` sentinel: `Ast.Node.OptionalIndex`
 
 **Index Ranges**
@@ -1176,11 +1176,11 @@ pub const NodePool = struct {
 
 | Pattern              | File                   | Description                   |
 | -------------------- | ---------------------- | ----------------------------- |
-| `Node.Index`         | `Ast.zig:3020-3035`    | Basic index type              |
-| `Node.OptionalIndex` | `Ast.zig:3038-3050`    | Optional with maxInt sentinel |
-| `Index.Range`        | `Zoir.zig:151-159`     | Contiguous index ranges       |
-| Multiple sentinels   | `Progress.zig:157-171` | `unused`, `none` states       |
-| Accessor pattern     | `Ast.zig:88-106`       | `ast.nodes.get(index)`        |
+| `Node.Index`         | `Ast.zig:2919-2935`    | Basic index type              |
+| `Node.OptionalIndex` | `Ast.zig:2938-2951`    | Optional with maxInt sentinel |
+| `Index.Range`        | `Zoir.zig:158-166`     | Contiguous index ranges       |
+| Multiple sentinels   | `Progress.zig:215-229` | `unused`, `none` states       |
+| Accessor pattern     | `Ast.zig:96-110`       | `ast.nodeTag(index)`          |
 
 #### Error Payloads
 

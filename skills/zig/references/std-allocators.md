@@ -1,37 +1,38 @@
 # Allocator Selection & Naming Guide
 
-Use `zigdoc std.heap` and `zigdoc std.mem.Allocator` for API details. This reference covers **which allocator to choose** and **how to name them** for clarity.
+Use `zigdoc show std.heap` and `zigdoc show std.mem.Allocator` for API details. This reference covers **which allocator to choose** and **how to name them** for clarity.
 
 ## Quick Reference
 
-| Allocator                         | Use Case                                   | Thread-Safe                |
-| --------------------------------- | ------------------------------------------ | -------------------------- |
-| `std.testing.allocator`           | Unit tests (leak detection)                | No                         |
-| `std.heap.FixedBufferAllocator`   | Stack-based, bounded size known            | Optional                   |
-| `std.heap.ArenaAllocator`         | Batch free, CLI apps, request handlers     | Yes (lock-free since 0.16) |
-| `std.heap.page_allocator`         | Backing for other allocators               | Yes                        |
-| `std.heap.c_allocator`            | Linking libc, interop                      | Yes                        |
-| `std.heap.raw_c_allocator`        | Libc arena backing (no alignment overhead) | Yes                        |
-| `std.heap.DebugAllocator`         | Debug builds, leak/corruption detection    | Configurable               |
-| `std.heap.smp_allocator`          | ReleaseFast production multithreaded       | Yes                        |
-| `std.heap.MemoryPool(T)`          | High-frequency same-type alloc/free        | No                         |
-| `std.heap.StackFallbackAllocator` | Stack buffer with heap fallback            | Depends                    |
-| `std.heap.wasm_allocator`         | WebAssembly targets                        | Yes                        |
+| Allocator                       | Use Case                                | Thread-Safe                |
+| ------------------------------- | --------------------------------------- | -------------------------- |
+| `std.testing.allocator`         | Unit tests (leak detection)             | No                         |
+| `std.heap.FixedBufferAllocator` | Stack-based, bounded size known         | Optional                   |
+| `std.heap.ArenaAllocator`       | Batch free, CLI apps, request handlers  | Yes (lock-free since 0.16) |
+| `std.heap.page_allocator`       | Backing for other allocators            | Yes                        |
+| `std.heap.c_allocator`          | Linking libc, interop                   | Yes                        |
+| `std.heap.SafeAllocator`        | Debug builds, leak/corruption detection | Yes                        |
+| `std.heap.smp_allocator`        | ReleaseFast production multithreaded    | Yes                        |
+| `std.heap.MemoryPool(T)`        | High-frequency same-type alloc/free     | No                         |
+| `std.heap.BufferFirstAllocator` | Stack buffer with heap fallback         | No                         |
+| `std.heap.wasm_allocator`       | WebAssembly targets                     | Yes                        |
 
 **Removed in 0.16:** `ThreadSafeAllocator` — ArenaAllocator is now thread-safe by default.
+
+**Changed in 0.17:** `DebugAllocator` is deprecated in favor of `SafeAllocator`; `StackFallbackAllocator`/`stackFallback` are replaced by `BufferFirstAllocator`; `raw_c_allocator` was removed (use `c_allocator`).
 
 ## Decision Flow
 
 1. **Library code?** Accept `Allocator` parameter — let caller decide
 2. **Unit test?** `std.testing.allocator` (has leak detection)
 3. **Size known at comptime?** `FixedBufferAllocator` with stack buffer
-4. **Stack with heap fallback?** `stackFallback(N, backing_allocator)`
+4. **Stack with heap fallback?** `BufferFirstAllocator.init(&buf, backing_allocator)`
 5. **CLI app / one-shot?** `ArenaAllocator` wrapping `page_allocator`
 6. **Request loop (web/game)?** `ArenaAllocator`, reset per iteration
 7. **Many same-type objects?** `MemoryPool(T)`
-8. **Debug build?** `DebugAllocator`
+8. **Debug build?** `SafeAllocator`
 9. **ReleaseFast production?** `smp_allocator`
-10. **Linking libc?** `c_allocator` or `raw_c_allocator` (as arena backing)
+10. **Linking libc?** `c_allocator`
 
 ## Naming Conventions
 
@@ -90,13 +91,13 @@ fn handleRequest(
 var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
 defer arena.deinit();
 
-// Debug wrapper: DebugAllocator → ArenaAllocator
-var gpa: std.heap.DebugAllocator(.{}) = .init;
+// Debug wrapper: SafeAllocator → ArenaAllocator
+var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
 defer _ = gpa.deinit();
 var arena = std.heap.ArenaAllocator.init(gpa.allocator());
 
-// Libc-backed arena (more efficient)
-var arena = std.heap.ArenaAllocator.init(std.heap.raw_c_allocator);
+// Libc-backed arena (requires linking libc)
+var arena = std.heap.ArenaAllocator.init(std.heap.c_allocator);
 
 // Hot loop: reset arena per iteration
 while (running) {

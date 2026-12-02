@@ -73,11 +73,9 @@ pub fn build(b: *std.Build) void {
             .root_source_file = b.path("src/lib.zig"),
             .target = target,
             .optimize = optimize,
+            .link_libc = true, // needed for std.heap.c_allocator
         }),
     });
-
-    // Link libc if using std.heap.c_allocator
-    lib.linkLibC();
 
     b.installArtifact(lib);
 
@@ -285,10 +283,10 @@ const lib = b.addLibrary(.{
         .root_source_file = b.path("src/lib.zig"),
         .target = target,
         .optimize = optimize,
+        .link_libc = true,  // If using c_allocator or libc functions
     }),
 });
 
-lib.linkLibC();  // If using c_allocator or libc functions
 b.installArtifact(lib);
 ```
 
@@ -302,11 +300,11 @@ const lib = b.addLibrary(.{
         .root_source_file = b.path("src/lib.zig"),
         .target = target,
         .optimize = optimize,
+        .link_libc = true,
     }),
     .version = .{ .major = 1, .minor = 0, .patch = 0 },
 });
 
-lib.linkLibC();
 b.installArtifact(lib);
 ```
 
@@ -407,7 +405,7 @@ const std = @import("std");
 
 pub const Context = struct {
     allocator: std.mem.Allocator,
-    error_msg: ?[]const u8 = null,
+    error_msg: ?[:0]const u8 = null,
     callback: ?Callback = null,
 
     const Callback = struct {
@@ -702,14 +700,14 @@ export fn handle_create() ?*InternalState {
     const state = allocator.create(InternalState) catch return null;
     state.* = .{
         .allocator = allocator,
-        .data = std.ArrayList(u8).init(allocator),
+        .data = .empty,
     };
     return state;
 }
 
 export fn handle_destroy(h: ?*InternalState) void {
     if (h) |state| {
-        state.data.deinit();
+        state.data.deinit(state.allocator);
         state.allocator.destroy(state);
     }
 }
@@ -748,7 +746,7 @@ export fn process_data(
     return .ok;
 }
 
-fn processInternal(data: []const u8) !c_int {
+fn processInternal(data: []const u8) anyerror!c_int {
     // Full Zig error handling here
     if (data.len == 0) return error.InvalidData;
     return @intCast(data.len);
@@ -833,12 +831,14 @@ For thread-safe libraries, use atomics or mutexes:
 ```zig
 const std = @import("std");
 
-var global_mutex: std.Thread.Mutex = .{};
+var global_mutex: std.Io.Mutex = .init;
 var shared_value: c_int = 0;
 
 export fn thread_safe_increment() c_int {
-    global_mutex.lock();
-    defer global_mutex.unlock();
+    // C callers have no `Io`; the global single-threaded instance works for locking
+    const io = std.Io.Threaded.global_single_threaded.io();
+    global_mutex.lockUncancelable(io);
+    defer global_mutex.unlock(io);
 
     shared_value += 1;
     return shared_value;

@@ -1,13 +1,13 @@
 ---
 name: zig
-description: Up-to-date Zig programming language patterns for version 0.16.x. Use when writing, reviewing, or debugging Zig code, working with build.zig and build.zig.zon files, or using comptime metaprogramming. Critical for avoiding outdated patterns from training data - especially the std.Io interface (all I/O requires Io parameter), "Juicy Main" (std.process.Init), structured concurrency (io.async/io.concurrent/Group/Queue/Select/Batch with error.Canceled), @Type replacement (@Int/@Struct/@Union/@Enum), @cImport deprecation (use addTranslateC), fs.Dir/File migration to std.Io.Dir/File, process API redesign (spawn/run/replace), sync primitives migration (Thread.Mutex→Io.Mutex etc), mem.indexOf→find, container initialization (.empty/.init), fuzzer Smith interface, and removed features (async/await, usingnamespace, @intFromFloat, Thread.Pool, std.once, fs.getAppDataDir, posix mid-level wrappers).
+description: Up-to-date Zig programming language patterns for version 0.17.x. Use when writing, reviewing, or debugging Zig code, working with build.zig and build.zig.zon files, or using comptime metaprogramming. Critical for avoiding outdated patterns from training data - especially the std.Io interface (all I/O requires Io parameter), "Juicy Main" (std.process.Init), structured concurrency (io.async/io.concurrent/Group/Queue/Select/Batch with error.Canceled), @Type replacement (@Int/@Struct/@Union/@Enum), @cImport removal (use addTranslateC), fs.Dir/File migration to std.Io.Dir/File, process API redesign (spawn/run/replace), sync primitives migration (Thread.Mutex→Io.Mutex etc), mem.indexOf→find, container initialization (.empty/.init), fuzzer Smith interface, and removed features (async/await, usingnamespace, @intFromFloat, Thread.Pool, std.once, fs.getAppDataDir, posix mid-level wrappers).
 ---
 
-# Zig Language Reference (v0.16.0)
+# Zig Language Reference (v0.17)
 
 Zig evolves rapidly. Training data contains outdated patterns that cause compilation errors. This skill documents breaking changes and correct modern patterns.
 
-See **[Upgrade Guide: 0.15 → 0.16](references/upgrade-0.15-to-0.16.md)** for comprehensive migration steps.
+See **[Upgrade Guide: 0.16 → 0.17](references/upgrade-0.16-to-0.17.md)** for what changed in 0.17, and **[0.15 → 0.16](references/upgrade-0.15-to-0.16.md)** for the std.Io migration.
 
 ## Critical: std.Io Interface (0.16.0)
 
@@ -85,7 +85,7 @@ Also: `Queue(T)` (MPMC thread-safe), `Select` (wait for first completion), `Batc
 | `std.Thread.RwLock`                   | `std.Io.RwLock`                                                         |
 | `std.Thread.ResetEvent`               | `std.Io.Event`                                                          |
 | `std.Thread.WaitGroup`                | `std.Io.Group`                                                          |
-| `std.Thread.Futex`                    | `std.Io.Futex`                                                          |
+| `std.Thread.Futex`                    | `std.Io.futexWait` / `std.Io.futexWake`                                 |
 | `std.once`                            | Removed — avoid globals or hand-roll                                    |
 | `std.os.environ`                      | `init.environ_map` from main                                            |
 | `std.process.getCwd`                  | `std.process.currentPath(io, buf)`                                      |
@@ -151,9 +151,9 @@ const x: u8 = @trunc(value);   // truncate toward zero
 const y: u8 = @round(value);   // round to nearest
 ```
 
-### `@cImport` - DEPRECATED (0.16.0)
+### `@cImport` - REMOVED (0.17.0)
 
-Move to build system:
+Deprecated in 0.16, now `invalid builtin function: '@cImport'`. Move to build system:
 
 ```zig
 // build.zig
@@ -271,14 +271,14 @@ See **[std.Build reference](references/std-build.md)** for complete build system
 ```zig
 var list: std.ArrayList(u32) = .empty;
 var map: std.AutoHashMapUnmanaged(u32, u32) = .empty;
-var gpa: std.heap.DebugAllocator(.{}) = .init;
+var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
 var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
 ```
 
 ### Naming Changes (0.15+)
 
 - **`std.ArrayListUnmanaged` → `std.ArrayList`** (Unmanaged is now default)
-- **`std.heap.GeneralPurposeAllocator` → `std.heap.DebugAllocator`**
+- **`std.heap.GeneralPurposeAllocator` → `std.heap.DebugAllocator` → `std.heap.SafeAllocator`** (0.17: `DebugAllocator` still compiles but is deprecated; `GeneralPurposeAllocator` is gone)
 
 ### Container Renames (0.16.0)
 
@@ -349,7 +349,7 @@ const b: S = .init(42);     // S.init(42)
 state: switch (initial) {
     .idle => continue :state .running,
     .running => if (done) break :state result else continue :state .running,
-    .error => return error.Failed,
+    .@"error" => return error.Failed,
 }
 ```
 
@@ -368,7 +368,7 @@ state: switch (initial) {
 | `returning address of expired local variable` | Heap-allocate or accept caller buffer                                 |
 | `@Type` deprecated / removed                  | Use `@Int`, `@Struct`, `@Union`, `@Enum`, `@Pointer`, `@Fn`, `@Tuple` |
 | `@intFromFloat` deprecated                    | Use `@trunc` (or `@round`, `@floor`, `@ceil`)                         |
-| `@cImport` deprecated                         | Move to `b.addTranslateC()` in build.zig                              |
+| `invalid builtin function: '@cImport'`        | Move to `b.addTranslateC()` in build.zig                              |
 | `ambiguous format string`                     | Use `{f}` for format methods                                          |
 | `use of undefined value`                      | Arithmetic on `undefined` is now illegal                              |
 | `unable to export type` (implicit backing)    | Add explicit backing type: `enum(u8)`, `packed struct(u8)`            |
@@ -410,7 +410,7 @@ These APIs **did not exist before 0.16** — agents cannot know about them from 
 | `std.process.replace(io, .{})`          | Replace process image (replaces `execv`)                                     |
 | `std.compress.flate`                    | Deflate **compression** added (was decompression-only)                       |
 | `std.testing.Smith`                     | Fuzzer input interface: `.value(T)`, `.eos()`, `.bytes()`, `.slice()`        |
-| `std.mem.cut*`                          | `cut`, `cutPrefix`, `cutSuffix`, `cutScalar`, `cutLast`, `cutLastScalar`     |
+| `std.mem.cut*`                          | `cut`, `cutPrefix`, `cutSuffix`, `cutScalar`, `cutLast`, `cutScalarLast`     |
 | `std.debug.captureCurrentStackTrace`    | Reworked debug API with `StackUnwindOptions`                                 |
 | `std.Io.Dir.hardLink`                   | Hard link creation; `File.NLink` for link count                              |
 | `std.process.lockMemory`                | Memory locking with type-safe flags (was `posix.mlock`)                      |
@@ -430,13 +430,13 @@ These APIs **did not exist before 0.16** — agents cannot know about them from 
 
 ## Standard Library: Use `zigdoc`
 
-**For standard library API details, use `zigdoc <symbol>` instead of loading references.** It provides up-to-date documentation for any std symbol and imported modules:
+**For standard library API details, use `zigdoc show <symbol>` instead of loading references.** It provides up-to-date documentation for any std symbol and imported modules:
 
 ```
-zigdoc std.ArrayList
-zigdoc std.mem.Allocator
-zigdoc std.Io.Dir
-zigdoc std.heap.ArenaAllocator
+zigdoc show std.ArrayList
+zigdoc show std.mem.Allocator
+zigdoc show std.Io.Dir
+zigdoc show std.heap.ArenaAllocator
 ```
 
 The references below cover what zigdoc cannot: language semantics, patterns, pitfalls, and migration guidance.
@@ -460,8 +460,9 @@ The references below cover what zigdoc cannot: language semantics, patterns, pit
 ### Build & Interop
 
 - **[std.Build](references/std-build.md)** — build.zig, modules, dependencies, build.zig.zon, steps, options, C/C++ integration
-- **[C Interop](references/c-interop.md)** — `export fn`, static/dynamic libs, headers, XCFramework. In 0.16: `@cImport` deprecated → `addTranslateC`
+- **[C Interop](references/c-interop.md)** — `export fn`, static/dynamic libs, headers, XCFramework. `@cImport` removed in 0.17 → `addTranslateC`
 
 ### Migration
 
+- **[Upgrade 0.16 → 0.17](references/upgrade-0.16-to-0.17.md)** — **Load when code fails on 0.17.** `@typeInfo` field slices, removed `**` / `errdefer |err|` / `@cImport`, `SafeAllocator`, `std.lang`, build system (`addPassthruArgs`, module-level link options)
 - **[Upgrade 0.15 → 0.16](references/upgrade-0.15-to-0.16.md)** — **Load when upgrading.** std.Io interface, Juicy Main, concurrency/cancelation, fs→Io migration, process API, container renames, @Type→builtins, fuzzer Smith, build system changes, full checklist

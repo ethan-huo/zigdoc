@@ -67,7 +67,7 @@ const z: u32 = @bitCast(float_val);  // reinterpret bits
 // Fixed-size arrays
 const arr: [5]u8 = .{ 1, 2, 3, 4, 5 };
 const arr2 = [_]u8{ 1, 2, 3 };         // infer length
-const zeros = [_]u8{0} ** 100;         // repeat pattern
+const zeros: [100]u8 = @splat(0);      // repeat value (the `**` operator is removed in 0.17)
 
 // Sentinel-terminated arrays
 const str: [5:0]u8 = "hello".*;        // null-terminated
@@ -153,7 +153,7 @@ switch (@typeInfo(T)) {
 ### Labeled switch (0.14.0+) - State Machines
 
 ```zig
-state: switch (initial_state) {
+const final = state: switch (initial_state) {
     .idle => {
         continue :state .running;  // transition
     },
@@ -161,8 +161,8 @@ state: switch (initial_state) {
         if (done) break :state result;  // exit with value
         continue :state .running;       // loop
     },
-    .error => return error.Failed,
-}
+    .@"error" => return error.Failed,
+};
 ```
 
 ### Non-exhaustive enum switch (0.15.x)
@@ -264,12 +264,13 @@ fn example() !void {
     return ptr;  // errdefer does NOT run
 }
 
-// errdefer with capture
+// errdefer has no error capture in 0.17 (`errdefer |err|` is a parse error);
+// use catch to get at the error
 fn example() !void {
-    errdefer |err| {
+    riskyOperation() catch |err| {
         log.err("Failed with: {}", .{err});
+        return err;
     };
-    try riskyOperation();
 }
 ```
 
@@ -637,7 +638,7 @@ comptime {
 
 // Comptime parameter
 fn repeat(comptime n: usize, value: u8) [n]u8 {
-    return [_]u8{value} ** n;
+    return @splat(value);
 }
 ```
 
@@ -675,14 +676,19 @@ fn isInteger(comptime T: type) bool {
     return @typeInfo(T) == .int;
 }
 
+// 0.17: Type.Struct has parallel `field_names` / `field_types` / `field_attrs`
+// slices instead of a `fields` array of structs
 fn fieldNames(comptime T: type) []const []const u8 {
     const info = @typeInfo(T);
     if (info != .@"struct") @compileError("expected struct");
 
-    var names: [info.@"struct".fields.len][]const u8 = undefined;
-    for (info.@"struct".fields, 0..) |field, i| {
-        names[i] = field.name;
-    }
+    const names = comptime blk: {
+        var names: [info.@"struct".field_names.len][]const u8 = undefined;
+        for (info.@"struct".field_names, 0..) |name, i| {
+            names[i] = name;
+        }
+        break :blk names;
+    };
     return &names;
 }
 ```
@@ -696,8 +702,8 @@ inline for (0..4) |i| {
 }
 
 // Generate code for each field
-inline for (std.meta.fields(T)) |field| {
-    @field(value, field.name) = default;
+inline for (@typeInfo(T).@"struct".field_names) |name| {
+    @field(value, name) = default;
 }
 ```
 

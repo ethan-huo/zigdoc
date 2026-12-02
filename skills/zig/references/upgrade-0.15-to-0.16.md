@@ -2,6 +2,8 @@
 
 Comprehensive migration guide. Zig 0.16.0 is a massive release (244 contributors, 1183 commits) with one paradigm-shifting change: **all I/O now requires an `Io` instance**. Most other changes are mechanical renames.
 
+> Snippets show the 0.16 form. Where Zig 0.17 differs, a `> 0.17:` note follows.
+
 ## Migration Priority
 
 1. **`std.Io` interface** — the biggest change; touches every file that does I/O
@@ -119,17 +121,17 @@ For long CPU-bound tasks: `io.checkCancel()` adds a cancelation checkpoint.
 
 ### Sync Primitives Migration
 
-| 0.15                    | 0.16                                    |
-| ----------------------- | --------------------------------------- |
-| `std.Thread.ResetEvent` | `std.Io.Event`                          |
-| `std.Thread.WaitGroup`  | `std.Io.Group`                          |
-| `std.Thread.Futex`      | `std.Io.Futex`                          |
-| `std.Thread.Mutex`      | `std.Io.Mutex`                          |
-| `std.Thread.Condition`  | `std.Io.Condition`                      |
-| `std.Thread.Semaphore`  | `std.Io.Semaphore`                      |
-| `std.Thread.RwLock`     | `std.Io.RwLock`                         |
-| `std.once`              | Removed — hand-roll or avoid globals    |
-| `std.Thread.Pool`       | Removed — use `std.Io.Group`/`io.async` |
+| 0.15                    | 0.16                                                    |
+| ----------------------- | ------------------------------------------------------- |
+| `std.Thread.ResetEvent` | `std.Io.Event`                                          |
+| `std.Thread.WaitGroup`  | `std.Io.Group`                                          |
+| `std.Thread.Futex`      | `std.Io.Futex` (0.17: `std.Io.futexWait` / `futexWake`) |
+| `std.Thread.Mutex`      | `std.Io.Mutex`                                          |
+| `std.Thread.Condition`  | `std.Io.Condition`                                      |
+| `std.Thread.Semaphore`  | `std.Io.Semaphore`                                      |
+| `std.Thread.RwLock`     | `std.Io.RwLock`                                         |
+| `std.once`              | Removed — hand-roll or avoid globals                    |
+| `std.Thread.Pool`       | Removed — use `std.Io.Group`/`io.async`                 |
 
 ### I/O Type Deletions
 
@@ -211,7 +213,7 @@ const contents = try std.Io.Dir.cwd().readFileAlloc(io, file_name, allocator, .l
 const contents = try file.readToEndAlloc(allocator, 1234);
 
 // 0.16
-var file_reader = file.reader(&.{});
+var file_reader = file.reader(io, &.{});
 const contents = try file_reader.interface.allocRemaining(allocator, .limited(1234));
 ```
 
@@ -379,11 +381,15 @@ Same rename pattern: `add` → `push`, `removeMin`/`removeMax` → `popMin`/`pop
 - `indexOf` → `find`
 - New: `cut`, `cutPrefix`, `cutSuffix`, `cutScalar`, `cutLast`, `cutLastScalar`
 
+> 0.17: `indexOf` is a deprecated alias of `find`; there is no `cutLastScalar` (use `cutLast`).
+
 ---
 
 ## 9. Language Changes
 
 ### `@cImport` — Deprecated
+
+> 0.17: `@cImport` is removed (`invalid builtin function: '@cImport'`); `addTranslateC` is the only way.
 
 Move C includes to a `.h` file and use `addTranslateC` in build.zig:
 
@@ -428,6 +434,8 @@ Struct-of-arrays pattern for `@Struct`/`@Union`/`@Fn`:
 // Default attributes for all fields
 @Struct(.auto, null, field_names, field_types, &@splat(.{}))
 ```
+
+> 0.17: `@typeInfo` mirrors these builtins. A struct's info has `field_names`, `field_types` and `field_attrs` (no `.fields` array of structs), e.g. `inline for (@typeInfo(T).@"struct".field_names) |name| { ... }`.
 
 ### `@intFromFloat` — Deprecated
 

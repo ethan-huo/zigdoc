@@ -90,17 +90,17 @@ const config = parseConfig(@embedFile("config.json"));
 
 `@Type` was removed in 0.16. Use dedicated builtins instead:
 
-| Builtin                                    | Creates                                |
-| ------------------------------------------ | -------------------------------------- |
-| `@Int(.signed, bits)`                      | Integer type (replaces `std.meta.Int`) |
-| `@Int(.unsigned, bits)`                    | Unsigned integer type                  |
-| `@Struct(fields, decls, is_tuple, layout)` | Struct type                            |
-| `@Union(layout, tag_type, fields, decls)`  | Union type                             |
-| `@Enum(tag_type, fields, is_exhaustive)`   | Enum type                              |
-| `@Pointer(info)`                           | Pointer type                           |
-| `@Fn(info)`                                | Function type                          |
-| `@Tuple(&.{ T1, T2, ... })`                | Tuple type (replaces `std.meta.Tuple`) |
-| `@EnumLiteral()`                           | Enum literal type                      |
+| Builtin                                            | Creates                                |
+| -------------------------------------------------- | -------------------------------------- |
+| `@Int(.signed, bits)`                              | Integer type (replaces `std.meta.Int`) |
+| `@Int(.unsigned, bits)`                            | Unsigned integer type                  |
+| `@Struct(layout, BackingInt, names, types, attrs)` | Struct type                            |
+| `@Union(layout, TagType, names, types, attrs)`     | Union type                             |
+| `@Enum(TagInt, mode, names, values)`               | Enum type                              |
+| `@Pointer(size, attrs, Element, sentinel)`         | Pointer type                           |
+| `@Fn(param_types, param_attrs, ReturnType, attrs)` | Function type                          |
+| `@Tuple(&.{ T1, T2, ... })`                        | Tuple type (replaces `std.meta.Tuple`) |
+| `@EnumLiteral()`                                   | Enum literal type                      |
 
 Error sets **cannot be reified**—use `error{ Foo, Bar }` syntax directly.
 
@@ -135,18 +135,24 @@ const fn_info = @typeInfo(@TypeOf(myFn)).@"fn";
 
 ```zig
 const info = @typeInfo(MyStruct).@"struct";
-// info.fields: []const StructField
-// info.decls: []const Declaration
+// info.field_names: []const [:0]const u8
+// info.field_types: []const type
+// info.field_attrs: []const FieldAttributes  (.@"comptime", .@"align", .default_value_ptr)
+// info.decl_names: []const [:0]const u8
 // info.is_tuple: bool
+// info.layout, info.backing_integer
 ```
+
+0.17 removed `.fields` / `.decls` and the `StructField` / `EnumField` / `UnionField` / `Declaration` types: iterate the parallel `field_*` slices instead.
 
 **Union:**
 
 ```zig
 const info = @typeInfo(MyUnion).@"union";
 // info.tag_type: ?type (null if untagged)
-// info.fields: []const UnionField
+// info.field_names / field_types / field_attrs (parallel slices)
 // info.layout: .auto, .@"extern", .@"packed"
+// info.backing_integer: ?type (packed only)
 ```
 
 **Enum:**
@@ -154,8 +160,9 @@ const info = @typeInfo(MyUnion).@"union";
 ```zig
 const info = @typeInfo(MyEnum).@"enum";
 // info.tag_type: type (backing integer)
-// info.fields: []const EnumField
-// info.is_exhaustive: bool
+// info.field_names: []const [:0]const u8
+// info.field_values: []const comptime_int
+// info.mode: .exhaustive or .nonexhaustive
 ```
 
 ### Creating Union Values with Comptime Tag
@@ -184,9 +191,9 @@ Full compile-time evaluation. Can use `break` to return values. Cannot reference
 ```zig
 // Return value from comptime loop
 fn hasField(comptime T: type, comptime name: []const u8) bool {
-    const fields = @typeInfo(T).@"struct".fields;
-    return comptime for (fields) |f| {
-        if (std.mem.eql(u8, f.name, name)) break true;
+    const names = @typeInfo(T).@"struct".field_names;
+    return comptime for (names) |n| {
+        if (std.mem.eql(u8, n, name)) break true;
     } else false;
 }
 
@@ -200,7 +207,7 @@ fn sumComptime(comptime values: []const i32) i32 {
 }
 ```
 
-**Verified in stdlib:** `std/Build.zig:1953`
+**Verified in stdlib:** `std/Build.zig:1928`
 
 ### inline for
 
@@ -209,20 +216,20 @@ Loop unrolling with code generation. Body is duplicated per iteration. Can refer
 ```zig
 fn printFields(value: anytype) void {
     const T = @TypeOf(value);
-    const fields = @typeInfo(T).@"struct".fields;
+    const names = @typeInfo(T).@"struct".field_names;
 
     // Each iteration generates separate code
-    inline for (fields) |field| {
-        const field_value = @field(value, field.name);
-        std.debug.print("{s} = {any}\n", .{ field.name, field_value });
+    inline for (names) |name| {
+        const field_value = @field(value, name);
+        std.debug.print("{s} = {any}\n", .{ name, field_value });
     }
 }
 
 // Runtime comparison via unrolling
 fn eqlAny(comptime T: type, a: T, b: T) bool {
-    const fields = @typeInfo(T).@"struct".fields;
-    inline for (fields) |field| {
-        if (@field(a, field.name) != @field(b, field.name)) {
+    const names = @typeInfo(T).@"struct".field_names;
+    inline for (names) |name| {
+        if (@field(a, name) != @field(b, name)) {
             return false;  // Runtime return
         }
     }
@@ -230,7 +237,7 @@ fn eqlAny(comptime T: type, a: T, b: T) bool {
 }
 ```
 
-**Verified in stdlib:** `std/meta.zig:27`, `compiler_rt/fmax.zig:63`
+**Verified in stdlib:** `std/meta.zig:239`, `compiler_rt/fmax.zig:72`
 
 ### Decision Table
 
@@ -297,7 +304,7 @@ pub fn example() void {
 }
 ```
 
-**Verified in stdlib:** `std/math.zig:708`, `std/log.zig:122`
+**Verified in stdlib:** `std/math.zig:249`, `std/log.zig:70`
 
 ---
 
@@ -330,13 +337,17 @@ Generate a subset union type from a larger union:
 ```zig
 pub fn Subset(comptime T: type, comptime fields: []const std.meta.FieldEnum(T)) type {
     const source_info = @typeInfo(T).@"union";
-    var new_fields: [fields.len]std.builtin.Type.UnionField = undefined;
+    var names: [fields.len][:0]const u8 = undefined;
+    var types: [fields.len]type = undefined;
+    var attrs: [fields.len]std.builtin.Type.Union.FieldAttributes = undefined;
 
     for (fields, 0..) |field_enum, i| {
         const field_name = @tagName(field_enum);
-        for (source_info.fields) |source_field| {
-            if (std.mem.eql(u8, source_field.name, field_name)) {
-                new_fields[i] = source_field;
+        for (source_info.field_names, source_info.field_types, source_info.field_attrs) |n, t, a| {
+            if (std.mem.eql(u8, n, field_name)) {
+                names[i] = n;
+                types[i] = t;
+                attrs[i] = a;
                 break;
             }
         }
@@ -344,12 +355,13 @@ pub fn Subset(comptime T: type, comptime fields: []const std.meta.FieldEnum(T)) 
 
     // Build an untagged union first to derive its FieldEnum for the tag.
     // @Union replaces @Type(.{ .@"union" = ... }) in 0.16.
-    const UntaggedSubset = @Union(source_info.layout, null, &new_fields, &.{});
+    const UntaggedSubset = @Union(source_info.layout, null, &names, &types, &attrs);
     return @Union(
         source_info.layout,
         std.meta.FieldEnum(UntaggedSubset),
-        &new_fields,
-        &.{},
+        &names,
+        &types,
+        &attrs,
     );
 }
 ```
@@ -368,12 +380,12 @@ pub fn toFull(comptime Full: type, subset: anytype) Full {
 
 /// Try to narrow full union to subset type.
 pub fn toSubset(comptime Subset: type, full: anytype) ?Subset {
-    const subset_fields = @typeInfo(Subset).@"union".fields;
+    const subset_names = @typeInfo(Subset).@"union".field_names;
     return switch (full) {
         inline else => |payload, tag| {
-            inline for (subset_fields) |sf| {
-                if (std.mem.eql(u8, sf.name, @tagName(tag))) {
-                    return @unionInit(Subset, sf.name, payload);
+            inline for (subset_names) |name| {
+                if (comptime std.mem.eql(u8, name, @tagName(tag))) {
+                    return @unionInit(Subset, name, payload);
                 }
             }
             return null;
@@ -382,7 +394,7 @@ pub fn toSubset(comptime Subset: type, full: anytype) ?Subset {
 }
 ```
 
-**Verified in stdlib:** `std/meta.zig`, `std/json/static.zig:299-302`
+**Verified in stdlib:** `std/meta.zig:630`, `std/json/static.zig:300-303`
 
 ---
 
@@ -497,21 +509,21 @@ fn addMethod(comptime T: type, comptime name: []const u8, impl: anytype) type { 
 
 ### Summary Table
 
-| Want to do                  | Comptime? | Alternative / Builtin                      |
-| --------------------------- | --------- | ------------------------------------------ |
-| Type reflection             | Yes       | `@typeInfo`, `@TypeOf`                     |
-| Create integer type         | Yes       | `@Int(.unsigned, bits)`                    |
-| Create tuple type           | Yes       | `@Tuple(&.{ T1, T2 })`                     |
-| Create struct type          | Yes       | `@Struct(fields, decls, is_tuple, layout)` |
-| Create union type           | Yes       | `@Union(layout, tag, fields, decls)`       |
-| Create enum type            | Yes       | `@Enum(tag_type, fields, is_exhaustive)`   |
-| Create error set            | Yes       | `error{ Foo, Bar }` literal — no builtin   |
-| Return types from functions | Yes       | Return struct from function                |
-| Add methods to types        | No        | Define in type definition                  |
-| Read files                  | No        | `@embedFile` or build.zig                  |
-| Syscalls                    | No        | build.zig runs as program                  |
-| Parse strings to code       | No        | Parse to data structures                   |
-| Host detection              | No        | Build system queries                       |
+| Want to do                  | Comptime? | Alternative / Builtin                              |
+| --------------------------- | --------- | -------------------------------------------------- |
+| Type reflection             | Yes       | `@typeInfo`, `@TypeOf`                             |
+| Create integer type         | Yes       | `@Int(.unsigned, bits)`                            |
+| Create tuple type           | Yes       | `@Tuple(&.{ T1, T2 })`                             |
+| Create struct type          | Yes       | `@Struct(layout, BackingInt, names, types, attrs)` |
+| Create union type           | Yes       | `@Union(layout, TagType, names, types, attrs)`     |
+| Create enum type            | Yes       | `@Enum(TagInt, mode, names, values)`               |
+| Create error set            | Yes       | `error{ Foo, Bar }` literal — no builtin           |
+| Return types from functions | Yes       | Return struct from function                        |
+| Add methods to types        | No        | Define in type definition                          |
+| Read files                  | No        | `@embedFile` or build.zig                          |
+| Syscalls                    | No        | build.zig runs as program                          |
+| Parse strings to code       | No        | Parse to data structures                           |
+| Host detection              | No        | Build system queries                               |
 
 ### Design Rationale
 

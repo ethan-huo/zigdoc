@@ -1,4 +1,4 @@
-# Zig Code Review Reference (0.16.x)
+# Zig Code Review Reference (0.17.x)
 
 Systematic code review checklist organized by detection confidence level. Work through sections in order: ALWAYS FLAG → FLAG WITH CONTEXT → SUGGEST.
 
@@ -12,25 +12,25 @@ Systematic code review checklist organized by detection confidence level. Work t
 
 ### Most Common Issues
 
-| Detect                            | Issue            | Risk           | Fix                                                |
-| --------------------------------- | ---------------- | -------------- | -------------------------------------------------- |
-| `writer(&buf)` without `.flush()` | Missing flush    | Data loss      | Add `try w.flush()`                                |
-| `.{}` on container type           | Wrong init       | Compile error  | Use `.empty` or `.init`                            |
-| `root_source_file` in build.zig   | Old build API    | Compile error  | Use `root_module = b.createModule(...)`            |
-| `"{}"` with custom format method  | Old format spec  | Compile error  | Use `"{f}"` (see [1.4](#14-api-signature-changes)) |
-| `getOrPut` then `ensure*`         | Exception safety | Orphan entries | Reserve first, mutate with `*AssumeCapacity`       |
+| Detect                                | Issue            | Risk           | Fix                                                |
+| ------------------------------------- | ---------------- | -------------- | -------------------------------------------------- |
+| `writer(io, &buf)` without `.flush()` | Missing flush    | Data loss      | Add `try w.flush()`                                |
+| `.{}` on container type               | Wrong init       | Compile error  | Use `.empty` or `.init`                            |
+| `root_source_file` in build.zig       | Old build API    | Compile error  | Use `root_module = b.createModule(...)`            |
+| `"{}"` with custom format method      | Old format spec  | Compile error  | Use `"{f}"` (see [1.4](#14-api-signature-changes)) |
+| `getOrPut` then `ensure*`             | Exception safety | Orphan entries | Reserve first, mutate with `*AssumeCapacity`       |
 
 ### Guaranteed Bug Patterns
 
-| Detect                                     | Risk               | Verify                                 |
-| ------------------------------------------ | ------------------ | -------------------------------------- |
-| `@intCast(val)` without bounds check       | Runtime panic      | No `std.math.cast` or prior validation |
-| `.?` unwrap                                | Runtime panic      | Not guarded by `if` or `orelse`        |
-| `catch unreachable` on alloc/create        | Runtime panic      | Allocation can fail                    |
-| `return &local_var`                        | Dangling pointer   | Returns address of stack variable      |
-| `&packed_struct.field`                     | Undefined behavior | Pointer to packed struct field         |
-| `DebugAllocator` without `defer.*deinit()` | No leak detection  | Missing cleanup                        |
-| build.zig without `standardTargetOptions`  | No cross-compile   | Missing standard options               |
+| Detect                                    | Risk               | Verify                                 |
+| ----------------------------------------- | ------------------ | -------------------------------------- |
+| `@intCast(val)` without bounds check      | Runtime panic      | No `std.math.cast` or prior validation |
+| `.?` unwrap                               | Runtime panic      | Not guarded by `if` or `orelse`        |
+| `catch unreachable` on alloc/create       | Runtime panic      | Allocation can fail                    |
+| `return &local_var`                       | Dangling pointer   | Returns address of stack variable      |
+| `&packed_struct.field`                    | Undefined behavior | Pointer to packed struct field         |
+| `SafeAllocator` without `defer.*deinit()` | No leak detection  | Missing cleanup                        |
+| build.zig without `standardTargetOptions` | No cross-compile   | Missing standard options               |
 
 ### Context-Dependent Checks
 
@@ -136,23 +136,23 @@ try stack.appendSliceBounded(initial);
 
 ### 1.2 Changed Syntax (0.14+/0.16+)
 
-| Detect                         | New                          | Risk               |
-| ------------------------------ | ---------------------------- | ------------------ |
-| `@export(foo, opts)`           | `@export(&foo, opts)`        | Compile error      |
-| `.Int`, `.Struct` in @typeInfo | `.int`, `.@"struct"`         | Compile error      |
-| `.One`, `.Slice`, `.Many`      | `.one`, `.slice`, `.many`    | Compile error      |
-| `sentinel = &val`              | `sentinel_ptr = &val`        | Compile error      |
-| Inline asm clobbers `"rcx"`    | `.{ .rcx = true }`           | Compile error      |
-| `callconv(.C)`                 | `callconv(.c)`               | Compile error      |
-| `callconv(.Stdcall)`           | `callconv(.x86_stdcall)`     | Compile error      |
-| `@Type(.{ .int = ... })`       | `@Int(signedness, bits)`     | Removed in 0.16    |
-| `@Type(.{ .@"struct" = ... })` | `@Struct(...)`               | Removed in 0.16    |
-| `@intFromFloat(val)`           | `@trunc(val)`                | Deprecated in 0.16 |
-| `@cImport(@cInclude(...))`     | `b.addTranslateC(...)`       | Deprecated in 0.16 |
-| `std.fs.Dir` / `std.fs.File`   | `std.Io.Dir` / `std.Io.File` | 0.16 migration     |
-| `std.Thread.Pool`              | `std.Io.Group` / `io.async`  | Removed in 0.16    |
-| `std.Thread.Mutex`             | `std.Io.Mutex`               | 0.16 migration     |
-| Pointers in packed structs     | `usize` + `@ptrFromInt`      | Error in 0.16      |
+| Detect                         | New                                 | Risk               |
+| ------------------------------ | ----------------------------------- | ------------------ |
+| `@export(foo, opts)`           | `@export(&foo, opts)`               | Compile error      |
+| `.Int`, `.Struct` in @typeInfo | `.int`, `.@"struct"`                | Compile error      |
+| `.One`, `.Slice`, `.Many`      | `.one`, `.slice`, `.many`           | Compile error      |
+| `sentinel = &val`              | `sentinel_ptr = &val`               | Compile error      |
+| Inline asm clobbers `"rcx"`    | `.{ .rcx = true }`                  | Compile error      |
+| `callconv(.C)`                 | `callconv(.c)`                      | Compile error      |
+| `callconv(.Stdcall)`           | `callconv(.{ .x86_stdcall = .{} })` | Compile error      |
+| `@Type(.{ .int = ... })`       | `@Int(signedness, bits)`            | Removed in 0.16    |
+| `@Type(.{ .@"struct" = ... })` | `@Struct(...)`                      | Removed in 0.16    |
+| `@intFromFloat(val)`           | `@trunc(val)`                       | Deprecated in 0.16 |
+| `@cImport(@cInclude(...))`     | `b.addTranslateC(...)`              | Removed in 0.17    |
+| `std.fs.Dir` / `std.fs.File`   | `std.Io.Dir` / `std.Io.File`        | 0.16 migration     |
+| `std.Thread.Pool`              | `std.Io.Group` / `io.async`         | Removed in 0.16    |
+| `std.Thread.Mutex`             | `std.Io.Mutex`                      | 0.16 migration     |
+| Pointers in packed structs     | `usize` + `@ptrFromInt`             | Error in 0.16      |
 
 **Wrong:**
 
@@ -220,22 +220,22 @@ export fn foo() callconv(.c) void {}
 
 ### 1.3 Removed/Renamed APIs
 
-| Detect                    | New                                 | Risk                         |
-| ------------------------- | ----------------------------------- | ---------------------------- |
-| `root_source_file`        | `root_module = b.createModule(...)` | Compile error                |
-| `exe.addModule(...)`      | `exe.root_module.addImport(...)`    | Compile error                |
-| `GeneralPurposeAllocator` | `DebugAllocator`                    | Alias works                  |
-| `std.mem.page_size`       | `std.heap.pageSize()`               | Compile error                |
-| `BufferedWriter`          | Buffer provided to `.writer(&buf)`  | Compile error                |
-| `CountingWriter`          | `std.Io.Writer.Discarding`          | Compile error                |
-| `GenericWriter/Reader`    | `std.Io.Writer/Reader`              | Deprecated                   |
-| `std.ArrayList` (managed) | `std.array_list.Managed`            | Eventually removed           |
-| `std.ArrayListUnmanaged`  | `std.ArrayList`                     | Unmanaged is now the default |
-| `std.fifo.LinearFifo`     | `std.Io.Reader`/`Writer` patterns   | Removed                      |
-| `std.RingBuffer`          | `std.Io.Reader`/`Writer` patterns   | Removed                      |
-| `std.ChildProcess`        | `std.process.Child`                 | Compile error                |
-| `*std.build.Builder`      | `*std.Build`                        | Compile error                |
-| `.{ .path = "..." }`      | `b.path("...")`                     | Compile error                |
+| Detect                    | New                                     | Risk                                             |
+| ------------------------- | --------------------------------------- | ------------------------------------------------ |
+| `root_source_file`        | `root_module = b.createModule(...)`     | Compile error                                    |
+| `exe.addModule(...)`      | `exe.root_module.addImport(...)`        | Compile error                                    |
+| `GeneralPurposeAllocator` | `std.heap.SafeAllocator`                | Removed (`DebugAllocator` is a deprecated alias) |
+| `std.mem.page_size`       | `std.heap.pageSize()`                   | Compile error                                    |
+| `BufferedWriter`          | Buffer provided to `.writer(&buf)`      | Compile error                                    |
+| `CountingWriter`          | `std.Io.Writer.Discarding`              | Compile error                                    |
+| `GenericWriter/Reader`    | `std.Io.Writer/Reader`                  | Deprecated                                       |
+| `std.ArrayList` (managed) | `std.array_list.Managed`                | Eventually removed                               |
+| `std.ArrayListUnmanaged`  | `std.ArrayList`                         | Unmanaged is now the default                     |
+| `std.fifo.LinearFifo`     | `std.Io.Reader`/`Writer` patterns       | Removed                                          |
+| `std.RingBuffer`          | `std.Io.Reader`/`Writer` patterns       | Removed                                          |
+| `std.ChildProcess`        | `std.process.spawn` / `std.process.run` | Compile error                                    |
+| `*std.build.Builder`      | `*std.Build`                            | Compile error                                    |
+| `.{ .path = "..." }`      | `b.path("...")`                         | Compile error                                    |
 
 **Wrong:**
 
@@ -277,12 +277,12 @@ exe.root_module.addImport("helper", helper_mod);
 
 _Note: For `"{}"` → `"{f}"`, this is a migration check. For new code forgetting `.flush()`, see also [2.2](#22-missing-flush-after-io-write)._
 
-| Detect                                  | New                                            | Risk          |
-| --------------------------------------- | ---------------------------------------------- | ------------- |
-| `stdout.print(fmt, args)` without flush | Must call `stdout.flush()`                     | Data loss     |
-| `format(self, fmt, opts, writer)`       | `format(self, *std.Io.Writer)`                 | Compile error |
-| `"{}"` for format methods               | `"{f}"`                                        | Compile error |
-| `child.collectOutput(&stdout, ...)`     | `child.collectOutput(allocator, &stdout, ...)` | Compile error |
+| Detect                                  | New                                           | Risk          |
+| --------------------------------------- | --------------------------------------------- | ------------- |
+| `stdout.print(fmt, args)` without flush | Must call `stdout.flush()`                    | Data loss     |
+| `format(self, fmt, opts, writer)`       | `format(self, *std.Io.Writer)`                | Compile error |
+| `"{}"` for format methods               | `"{f}"`                                       | Compile error |
+| `child.collectOutput(&stdout, ...)`     | `std.process.run(gpa, io, .{ .argv = argv })` | Compile error |
 
 **Wrong:**
 
@@ -334,8 +334,8 @@ std.debug.print("{f}", .{myFormattableType});
 
 | Detect                                 | Right                            | Risk          |
 | -------------------------------------- | -------------------------------- | ------------- |
-| `var list: ArrayList(T) = .{}`         | `.empty`                         | Deprecated    |
-| `var gpa: DebugAllocator(.{}) = .{}`   | `.init`                          | Deprecated    |
+| `var list: ArrayList(T) = .{}`         | `.empty`                         | Compile error |
+| `var gpa: SafeAllocator = .{}`         | `.init(backing, .{})`            | Compile error |
 | `var map: HashMapUnmanaged(...) = .{}` | `.empty`                         | Deprecated    |
 | `list.append(42)` (old managed API)    | `try list.append(allocator, 42)` | Compile error |
 
@@ -343,7 +343,7 @@ std.debug.print("{f}", .{myFormattableType});
 
 ```zig
 var list: std.ArrayList(u32) = .{};
-var gpa: std.heap.DebugAllocator(.{}) = .{};
+var gpa: std.heap.SafeAllocator = .{};
 ```
 
 **Right:**
@@ -351,7 +351,7 @@ var gpa: std.heap.DebugAllocator(.{}) = .{};
 ```zig
 var list: std.ArrayList(u32) = .empty;
 var map: std.AutoHashMapUnmanaged(u32, u32) = .empty;
-var gpa: std.heap.DebugAllocator(.{}) = .init;
+var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
 var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
 ```
 
@@ -470,6 +470,7 @@ fn fillBuffer(buf: *[256]u8) void { ... }
 // OR return by value if small
 fn getBuffer() [256]u8 {
     var buf: [256]u8 = undefined;
+    @memset(&buf, 0);
     return buf;
 }
 ```
@@ -578,7 +579,7 @@ fn parseColor(byte: u8) Color {
 
 ```zig
 fn parseColor(byte: u8) ?Color {
-    return std.meta.intToEnum(Color, byte) catch null;
+    return std.enums.fromInt(Color, byte);
 }
 ```
 
@@ -586,17 +587,17 @@ fn parseColor(byte: u8) ?Color {
 
 ### 1.7 Memory Safety Violations
 
-#### 1.7.1 Missing DebugAllocator Deinit
+#### 1.7.1 Missing SafeAllocator Deinit
 
-| Detect | `DebugAllocator` without `defer.*deinit()` |
-| ------ | ------------------------------------------ |
-| Risk   | No leak detection in debug builds          |
+| Detect | `SafeAllocator` without `defer.*deinit()` |
+| ------ | ----------------------------------------- |
+| Risk   | No leak detection in debug builds         |
 
 **Wrong:**
 
 ```zig
 pub fn main() !void {
-    var gpa: std.heap.DebugAllocator(.{}) = .init;
+    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     const allocator = gpa.allocator();
     // Missing gpa.deinit()
 }
@@ -606,13 +607,13 @@ pub fn main() !void {
 
 ```zig
 pub fn main() !void {
-    var gpa: std.heap.DebugAllocator(.{}) = .init;
+    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 }
 ```
 
-**Verify:** Search for `DebugAllocator`, check for `defer.*deinit()`.
+**Verify:** Search for `SafeAllocator` (or the deprecated `DebugAllocator`), check for `defer.*deinit()`.
 
 #### 1.7.2 @ptrCast Size Mismatch
 
@@ -773,9 +774,9 @@ state.bytes.appendSliceAssumeCapacity(data);
 
 _Note: For migrating old `stdout.print()` calls, see also [1.4](#14-api-signature-changes). This section covers new code that forgets `.flush()`._
 
-| Detect | `writer(&buf)` or `.writer(&` without subsequent `.flush()` |
-| ------ | ----------------------------------------------------------- |
-| Risk   | Data loss (buffered data not written)                       |
+| Detect | `writer(io, &buf)` or `.writer(io, &` without subsequent `.flush()` |
+| ------ | ------------------------------------------------------------------- |
+| Risk   | Data loss (buffered data not written)                               |
 
 **Preconditions:**
 
@@ -788,7 +789,7 @@ _Note: For migrating old `stdout.print()` calls, see also [1.4](#14-api-signatur
 
 ```zig
 var buf: [4096]u8 = undefined;
-var writer = file.writer(&buf);
+var writer = file.writer(io, &buf);
 try writer.interface.print("data", .{});
 // Missing flush
 ```
@@ -797,12 +798,12 @@ try writer.interface.print("data", .{});
 
 ```zig
 var buf: [4096]u8 = undefined;
-var writer = file.writer(&buf);
+var writer = file.writer(io, &buf);
 try writer.interface.print("data", .{});
 try writer.interface.flush();
 ```
 
-**Verify:** Check for `writer(&` without corresponding `.flush()`.
+**Verify:** Check for `writer(io, &` without corresponding `.flush()`.
 
 ### 2.3 Allocator Pointer Comparison
 
@@ -1112,8 +1113,8 @@ fn process(data: []u8) void {
 
 ```zig
 fn printFields(comptime T: type) void {
-    for (@typeInfo(T).@"struct".fields) |field| {
-        std.debug.print("{s}\n", .{field.name});  // Error
+    for (@typeInfo(T).@"struct".field_names) |name| {
+        std.debug.print("{s}\n", .{name});  // Error
     }
 }
 ```
@@ -1122,8 +1123,8 @@ fn printFields(comptime T: type) void {
 
 ```zig
 fn printFields(comptime T: type) void {
-    inline for (@typeInfo(T).@"struct".fields) |field| {
-        std.debug.print("{s}\n", .{field.name});
+    inline for (@typeInfo(T).@"struct".field_names) |name| {
+        std.debug.print("{s}\n", .{name});
     }
 }
 ```
@@ -1256,9 +1257,9 @@ return .{ .key = k, .value = v };
 
 ### 3.3 Old Struct Init Syntax
 
-| Detect | `TypeName{}` instead of `.{}` with type annotation |
-| ------ | -------------------------------------------------- |
-| Risk   | None (style)                                       |
+| Detect | `TypeName{}` instead of a type annotation with `.{}` / `.init` |
+| ------ | -------------------------------------------------------------- |
+| Risk   | None (style)                                                   |
 
 **Wrong:**
 
@@ -1269,7 +1270,7 @@ var mutex = Mutex{};
 **Right:**
 
 ```zig
-var mutex: Mutex = .{};
+var mutex: Mutex = .init;
 ```
 
 ### 3.4 Redundant Naming
@@ -1319,18 +1320,18 @@ Also applies to payload captures:
 // Right: if (m.target) |*target| { ... }
 ```
 
-### 3.6 errdefer Error Capture for Debugging
+### 3.6 errdefer Diagnostics for Debugging
 
 | Detect | Complex init/setup function without `errdefer` diagnostics |
 | ------ | ---------------------------------------------------------- |
 | Risk   | Hard to diagnose failures                                  |
 
-In complex initialization functions, use `errdefer |err|` to capture and log the error for debugging context:
+In complex initialization functions, use `errdefer` to log context for debugging. In 0.17 `errdefer` no longer has an error capture (`errdefer |err|` is a syntax error); to log the error value, wrap the body and use `catch |err|` at the boundary:
 
 **Basic:**
 
 ```zig
-pub fn init(gpa: Allocator, path: []const u8) !Self {
+pub fn init(io: std.Io, gpa: Allocator, path: []const u8) !Self {
     const file = std.Io.Dir.cwd().openFile(io, path, .{}) catch |err| return err;
     // No context if later steps fail
     ...
@@ -1341,12 +1342,21 @@ pub fn init(gpa: Allocator, path: []const u8) !Self {
 
 ```zig
 pub fn init(io: std.Io, gpa: Allocator, path: []const u8) !Self {
-    errdefer |err| {
-        std.log.err("init failed for '{s}': {}", .{ path, err });
-    }
+    errdefer std.log.err("init failed for '{s}'", .{path});
     const file = try std.Io.Dir.cwd().openFile(io, path, .{});
     errdefer file.close(io);
     ...
+}
+```
+
+**With the error value:**
+
+```zig
+pub fn init(io: std.Io, gpa: Allocator, path: []const u8) !Self {
+    return initInner(io, gpa, path) catch |err| {
+        std.log.err("init failed for '{s}': {}", .{ path, err });
+        return err;
+    };
 }
 ```
 
@@ -1455,7 +1465,7 @@ fn isVowel(c: u8) bool {
 ```zig
 fn isVowel(c: u8) bool {
     const table = comptime blk: {
-        var t: [256]bool = .{false} ** 256;
+        var t: [256]bool = @splat(false);
         for ("aeiouAEIOU") |v| t[v] = true;
         break :blk t;
     };
@@ -1521,7 +1531,7 @@ Only suggest for hot loops with measurable impact.
 **Allocator:**
 
 ```zig
-// Wrong: var gpa: std.heap.DebugAllocator(.{}) = .init;
+// Wrong: var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
 // Right: use std.testing.allocator
 ```
 

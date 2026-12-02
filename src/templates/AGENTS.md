@@ -7,9 +7,9 @@ Use `zigdoc` to discover current APIs for the Zig standard library and any third
 Examples:
 
 ```bash
-zigdoc std.fs
-zigdoc std.posix.getuid
-zigdoc vaxis.Window
+zigdoc show std.Io.Dir
+zigdoc show std.process.spawn
+zigdoc show vaxis.Window
 ```
 
 ## Current Zig Patterns

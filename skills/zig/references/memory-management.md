@@ -1,6 +1,6 @@
 # Memory Management Patterns
 
-Comprehensive reference for Zig memory management, distilled from core team guidance, community experts, and battle-tested patterns. Targets Zig 0.16+.
+Comprehensive reference for Zig memory management, distilled from core team guidance, community experts, and battle-tested patterns. Targets Zig 0.17+.
 
 ## Table of Contents
 
@@ -36,17 +36,17 @@ Zig's core memory principle: **no hidden allocations, no hidden control flow**.
 
 ## Allocator Types & When to Use
 
-| Allocator                                                                                     | Use Case                                                  | Tradeoff                                                                            |
-| --------------------------------------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| `std.heap.page_allocator`                                                                     | Backing allocator, large blocks                           | Slow, wastes memory (page-granularity)                                              |
-| `std.heap.ArenaAllocator`                                                                     | Short-lived bulk allocations (per-request, per-algorithm) | Fast alloc, no individual free, bulk deinit; **thread-safe and lock-free in 0.16+** |
-| `std.heap.DebugAllocator` (was `GeneralPurposeAllocator`; GPA alias still compiles)           | Development/testing                                       | Detects double-free, UAF, leaks; slow                                               |
-| `std.heap.FixedBufferAllocator`                                                               | Bounded, stack-sized, zero-heap                           | Fixed capacity, fails on overflow                                                   |
-| `std.heap.MemoryPool(T)`                                                                      | High-frequency create/destroy of single type              | Fast via free-list reuse; type must be >= pointer size                              |
-| `std.heap.MemoryPoolUnmanaged(T)` / `MemoryPoolAlignedUnmanaged` / `MemoryPoolExtraUnmanaged` | Unmanaged variants (caller provides allocator per call)   | More control; avoids storing allocator in pool struct                               |
-| `std.heap.c_allocator`                                                                        | C interop, when you need malloc/free                      | No safety checks                                                                    |
-| `std.testing.allocator`                                                                       | Unit tests                                                | Auto leak detection on scope exit                                                   |
-| `std.testing.io`                                                                              | I/O testing                                               | Test reader/writer helpers for testing I/O code without real files                  |
+| Allocator                                                                                           | Use Case                                                  | Tradeoff                                                                            |
+| --------------------------------------------------------------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `std.heap.page_allocator`                                                                           | Backing allocator, large blocks                           | Slow, wastes memory (page-granularity)                                              |
+| `std.heap.ArenaAllocator`                                                                           | Short-lived bulk allocations (per-request, per-algorithm) | Fast alloc, no individual free, bulk deinit; **thread-safe and lock-free in 0.16+** |
+| `std.heap.SafeAllocator` (replaces deprecated `DebugAllocator`, formerly `GeneralPurposeAllocator`) | Development/testing                                       | Detects double-free, UAF, leaks; slow                                               |
+| `std.heap.FixedBufferAllocator`                                                                     | Bounded, stack-sized, zero-heap                           | Fixed capacity, fails on overflow                                                   |
+| `std.heap.MemoryPool(T)`                                                                            | High-frequency create/destroy of single type              | Fast via free-list reuse; `.empty` init, allocator passed to `create`/`deinit`      |
+| `std.heap.memory_pool.Aligned` / `memory_pool.Extra`                                                | Variants with custom alignment / options                  | `MemoryPool(T)` already takes the allocator per call; no stored allocator           |
+| `std.heap.c_allocator`                                                                              | C interop, when you need malloc/free                      | No safety checks                                                                    |
+| `std.testing.allocator`                                                                             | Unit tests                                                | Auto leak detection on scope exit                                                   |
+| `std.testing.io`                                                                                    | I/O testing                                               | `Io` instance for tests of code that takes an `Io` parameter                        |
 
 ### Decision Flow
 
@@ -59,7 +59,7 @@ Need dynamic allocation?
   |
   +-- Known upper bound?        --> FixedBufferAllocator
   |
-  +-- General purpose, debug?   --> DebugAllocator
+  +-- General purpose, debug?   --> SafeAllocator
   |
   +-- C FFI boundary?           --> c_allocator (or wrap in handle table)
   |
@@ -214,11 +214,11 @@ fn format(x: i32) []u8 {
 ### Pitfall 2: ArrayList Append Invalidates Pointers
 
 ```zig
-var list = std.ArrayList(User).init(allocator);
-try list.append(.{ .name = "a" });
+var list: std.ArrayList(User) = .empty;
+try list.append(allocator, .{ .name = "a" });
 const ptr = &list.items[0];  // pointer into list's internal buffer
 
-try list.append(.{ .name = "b" });  // may realloc, ptr now dangling!
+try list.append(allocator, .{ .name = "b" });  // may realloc, ptr now dangling!
 ptr.name = "modified";  // UNDEFINED BEHAVIOR
 ```
 
@@ -299,9 +299,10 @@ fn rehash(self: *Self) !void {
 ### Advanced: Error Logging
 
 ```zig
-const port = blk: {
-    errdefer |err| log.err("failed to read port: {}", .{err});
-    break :blk try parsePort(input);
+// 0.17 removed the `errdefer |err|` capture; log from `catch` instead.
+const port = parsePort(input) catch |err| {
+    log.err("failed to read port: {}", .{err});
+    return err;
 };
 ```
 
@@ -365,8 +366,8 @@ Never expose raw Zig pointers to C. Use opaque integer handles:
 ```zig
 fn HandleTable(comptime T: type) type {
     return struct {
-        slots: ArrayListUnmanaged(?*T) = .{},
-        free_list: ArrayListUnmanaged(u32) = .{},
+        slots: std.ArrayList(?*T) = .empty,
+        free_list: std.ArrayList(u32) = .empty,
 
         fn insert(self: *@This(), ptr: *T) u32 { ... }
         fn get(self: *@This(), handle: u32) ?*T { ... }
@@ -411,7 +412,7 @@ uint32_t fst_get_arcs(FstHandle h, uint32_t state, FstArc* buf, uint32_t buf_len
 // 0.15 and earlier:
 try std.posix.mlock(slice.ptr, slice.len);
 
-// 0.16+:
+// 0.16+ (`slice` must be page-aligned: `[]align(std.heap.page_size_min) u8`):
 try std.process.lockMemory(slice, .{});
 ```
 
@@ -426,18 +427,18 @@ Automatically detects leaks when the test scope exits:
 ```zig
 test "no leaks" {
     const allocator = std.testing.allocator;  // panics on leak
-    var list = std.ArrayList(u8).init(allocator);
-    defer list.deinit();
-    try list.append(42);
+    var list: std.ArrayList(u8) = .empty;
+    defer list.deinit(allocator);
+    try list.append(allocator, 42);
 }
 ```
 
-### DebugAllocator (formerly GPA)
+### SafeAllocator (formerly DebugAllocator, GPA)
 
-For non-test code, wrap your allocator:
+For non-test code, wrap your allocator (`std.heap.DebugAllocator` still compiles but is deprecated):
 
 ```zig
-var debug = std.heap.DebugAllocator(.{}).init(std.heap.page_allocator);
+var debug: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
 defer _ = debug.deinit();  // prints leak report
 const allocator = debug.allocator();
 ```
@@ -445,7 +446,7 @@ const allocator = debug.allocator();
 Detects:
 
 - Double-free (crashes with stack trace)
-- Use-after-free (fills freed memory with `0xDD`)
+- Write-after-free (freed memory is filled with `0x55` and checked later)
 - Memory leaks (reports on deinit)
 - Wrong `old_mem.len` passed to free
 
