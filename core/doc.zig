@@ -100,7 +100,7 @@ export fn mark_unavailable(ptr: [*]const u8, len: usize) void {
     unavailable.put(gpa, key, {}) catch {};
 }
 
-/// op 0: show the symbol at the dotted path in `arg`.
+/// op 0: show the symbol whose path segments are the lines of `arg`.
 /// op 1: dump the public symbol index of every loaded file.
 export fn run(op: u32, arg_ptr: [*]const u8, arg_len: usize) i32 {
     out.clearRetainingCapacity();
@@ -220,6 +220,20 @@ const Container = struct {
     owner: Decl.Index,
 };
 
+/// What a decl denotes as a container: nothing, one container, or several
+/// (a type function whose returns depend on its arguments).
+const Containers = union(enum) {
+    none,
+    one: Container,
+    many: []const Variant,
+};
+
+const Variant = struct {
+    container: Container,
+    /// The `return` expression that yields it.
+    text: []const u8,
+};
+
 const Hop = struct {
     decl: Decl.Index,
     how: enum { alias, returns },
@@ -232,9 +246,17 @@ const Run = struct {
     need_modules: std.ArrayList([]const u8) = .empty,
     need_seen: std.StringHashMapUnmanaged(void) = .empty,
     visited: std.AutoHashMapUnmanaged(u32, void) = .empty,
+    /// Set when an alias chain loops or categorization runs out of depth;
+    /// upstream's own recursion would never return in those cases.
+    cycle: ?Decl.Index = null,
+    exhausted: bool = false,
 
     fn hasNeeds(r: *const Run) bool {
         return r.need_files.items.len + r.need_modules.items.len > 0;
+    }
+
+    fn needCount(r: *const Run) usize {
+        return r.need_files.items.len + r.need_modules.items.len;
     }
 
     fn addNeed(r: *Run, item: []const u8, is_module: bool) Oom!void {
@@ -244,6 +266,184 @@ const Run = struct {
         const owned = try r.arena.dupe(u8, item);
         gop.key_ptr.* = owned;
         if (is_module) try r.need_modules.append(r.arena, owned) else try r.need_files.append(r.arena, owned);
+    }
+
+    // ------------------------------------------------ safe categorization
+    //
+    // Mirrors Walk.File.Index.categorize_* and Decl.get_child with a depth
+    // budget. Upstream recurses through alias chains without a bound, so a
+    // cycle (`const A = B; const B = A.x;`) would never return; the glue never
+    // calls those upstream entry points directly.
+
+    fn catDecl(r: *Run, d: Decl.Index, depth: u32) Walk.Category {
+        const decl = d.get();
+        return r.catDeclNode(decl.file, decl.ast_node, depth);
+    }
+
+    fn catDeclNode(r: *Run, file: File.Index, node: Ast.Node.Index, depth: u32) Walk.Category {
+        if (depth > max_depth) return r.giveUp(node);
+        const ast = file.get_ast();
+        switch (ast.nodeTag(node)) {
+            .root => return file.categorize_decl(node), // inspects root members only
+            .global_var_decl, .local_var_decl, .simple_var_decl, .aligned_var_decl => {
+                const vd = ast.fullVarDecl(node).?;
+                if (ast.tokenTag(vd.ast.mut_token) == .keyword_var) return .{ .global_variable = node };
+                const init_node = vd.ast.init_node.unwrap() orelse return .{ .global_const = node };
+                return r.catExpr(file, init_node, depth + 1);
+            },
+            .fn_proto, .fn_proto_multi, .fn_proto_one, .fn_proto_simple, .fn_decl => {
+                var buf: [1]Ast.Node.Index = undefined;
+                const full = ast.fullFnProto(&buf, node).?;
+                const rt = full.ast.return_type.unwrap() orelse return .{ .function = node };
+                return switch (r.catExpr(file, rt, depth + 1)) {
+                    .namespace, .container, .error_set, .type_type => .{ .type_function = node },
+                    else => .{ .function = node },
+                };
+            },
+            else => return .{ .global_const = node },
+        }
+    }
+
+    fn giveUp(r: *Run, node: Ast.Node.Index) Walk.Category {
+        r.exhausted = true;
+        return .{ .global_const = node };
+    }
+
+    fn catExprDeep(r: *Run, file: File.Index, node: Ast.Node.Index, depth: u32) Walk.Category {
+        return switch (r.catExpr(file, node, depth)) {
+            .alias => |a| r.catDecl(a, depth + 1),
+            else => |c| c,
+        };
+    }
+
+    fn catExpr(r: *Run, file: File.Index, node: Ast.Node.Index, depth: u32) Walk.Category {
+        if (depth > max_depth) return r.giveUp(node);
+        const ast = file.get_ast();
+        switch (ast.nodeTag(node)) {
+            .identifier => {
+                const tok = ast.nodeMainToken(node);
+                const name = ast.tokenSlice(tok);
+                if (std.mem.eql(u8, name, "type")) return .type_type;
+                if (Walk.isPrimitiveNonType(name)) return .{ .primitive = node };
+                if (std.zig.primitives.isPrimitive(name)) return .type;
+                const decl_node = file.get().ident_decls.get(tok) orelse return .{ .global_const = node };
+                if (file.get().node_decls.get(decl_node)) |d| return .{ .alias = d };
+                return r.catDeclNode(file, decl_node, depth + 1);
+            },
+            .field_access => {
+                const object_node, const field_tok = ast.nodeData(node).node_and_token;
+                switch (r.catExpr(file, object_node, depth + 1)) {
+                    .alias => |a| if (r.getChild(a, ast.tokenSlice(field_tok), depth + 1)) |child| {
+                        return .{ .alias = child };
+                    },
+                    else => {},
+                }
+                return .{ .global_const = node };
+            },
+            .call_one, .call_one_comma, .call, .call_comma => {
+                var buf: [1]Ast.Node.Index = undefined;
+                const call = ast.fullCall(&buf, node).?;
+                return switch (r.catExpr(file, call.ast.fn_expr, depth + 1)) {
+                    .type_function => .type,
+                    .alias => |a| r.catCallee(a, node, depth + 1),
+                    else => .{ .global_const = node },
+                };
+            },
+            .if_simple, .@"if" => {
+                const full = ast.fullIf(node).?;
+                const else_expr = full.ast.else_expr.unwrap() orelse return .{ .global_const = node };
+                const t = r.catExprDeep(file, full.ast.then_expr, depth + 1);
+                const e = r.catExprDeep(file, else_expr, depth + 1);
+                if (t == .type_type and e == .type_type) return .type_type;
+                if (t == .error_set and e == .error_set) return .{ .error_set = node };
+                if (isTypeish(t) or isTypeish(e)) return .type;
+                return .{ .global_const = node };
+            },
+            .@"switch", .switch_comma => {
+                const full = ast.fullSwitch(node).?;
+                if (full.ast.cases.len == 0) return .{ .global_const = node };
+                var all_type_type = true;
+                var all_error_set = true;
+                var any_type = false;
+                for (full.ast.cases) |case_node| {
+                    const case = ast.fullSwitchCase(case_node).?;
+                    switch (r.catExprDeep(file, case.ast.target_expr, depth + 1)) {
+                        .type_type => {
+                            any_type = true;
+                            all_error_set = false;
+                        },
+                        .error_set => {
+                            any_type = true;
+                            all_type_type = false;
+                        },
+                        .type, .namespace, .container, .type_function => {
+                            any_type = true;
+                            all_error_set = false;
+                            all_type_type = false;
+                        },
+                        else => {
+                            all_error_set = false;
+                            all_type_type = false;
+                        },
+                    }
+                }
+                if (all_type_type) return .type_type;
+                if (all_error_set) return .{ .error_set = node };
+                if (any_type) return .type;
+                return .{ .global_const = node };
+            },
+            .builtin_call_two, .builtin_call_two_comma, .builtin_call, .builtin_call_comma => {
+                const name = ast.tokenSlice(ast.nodeMainToken(node));
+                if (std.mem.eql(u8, name, "@This")) {
+                    if (file.get().node_decls.get(node)) |d| return .{ .alias = d };
+                    return .{ .global_const = node };
+                }
+                if (!std.mem.eql(u8, name, "@import")) return .{ .global_const = node };
+                const import_str = importString(r.arena, ast, node) orelse return .{ .global_const = node };
+                if (Walk.modules.get(import_str)) |fi| return .{ .alias = fi.findRootDecl() };
+                const resolved = std.fs.path.resolvePosix(r.arena, &.{ file.path(), "..", import_str }) catch
+                    return .{ .global_const = node };
+                if (Walk.files.getIndex(resolved)) |fi| return .{ .alias = fileFromInt(fi).findRootDecl() };
+                return .{ .global_const = node };
+            },
+            // Tags whose upstream categorization does not recurse.
+            else => return file.categorize_expr(node),
+        }
+    }
+
+    fn catCallee(r: *Run, d: Decl.Index, call_node: Ast.Node.Index, depth: u32) Walk.Category {
+        if (depth > max_depth) return r.giveUp(call_node);
+        return switch (r.catDecl(d, depth + 1)) {
+            .type_function => .type,
+            .alias => |a| r.catCallee(a, call_node, depth + 1),
+            else => .{ .global_const = call_node },
+        };
+    }
+
+    /// Decl.get_child with a depth budget.
+    fn getChild(r: *Run, d: Decl.Index, name: []const u8, depth: u32) ?Decl.Index {
+        if (depth > max_depth) {
+            r.exhausted = true;
+            return null;
+        }
+        const decl = d.get();
+        switch (r.catDecl(d, depth + 1)) {
+            .alias => |a| return r.getChild(a, name, depth + 1),
+            .namespace, .container => |node| {
+                const file = decl.file.get();
+                const scope = file.scopes.get(node) orelse return null;
+                const child_node = scope.get_child(name) orelse return null;
+                return file.node_decls.get(child_node);
+            },
+            .type_function => {
+                for (Walk.decls.items, 0..) |*candidate, i| {
+                    if (candidate.parent == d and std.mem.eql(u8, candidate.extra_info().name, name))
+                        return declFromInt(i);
+                }
+                return null;
+            },
+            else => return null,
+        }
     }
 
     // ------------------------------------------------ lazy import discovery
@@ -284,31 +484,27 @@ const Run = struct {
             },
             .field_access => {
                 const object_node, const field_tok = ast.nodeData(node).node_and_token;
-                const before = r.need_files.items.len + r.need_modules.items.len;
+                const before = r.needCount();
                 try r.needExpr(file, object_node, depth + 1);
-                if (r.need_files.items.len + r.need_modules.items.len > before) return;
-                switch (file.categorize_expr(object_node)) {
+                if (r.needCount() > before) return;
+                switch (r.catExpr(file, object_node, depth + 1)) {
                     .alias => |aliasee| {
                         const base = try r.followAliases(aliasee, null);
-                        if (r.need_files.items.len + r.need_modules.items.len > before) return;
+                        if (r.needCount() > before) return;
                         const name = ast.tokenSlice(field_tok);
-                        if (try r.childOfDecl(base, name)) |child| try r.needDecl(child, depth + 1);
+                        if (try r.childOfDecl(base.decl, name)) |child| try r.needDecl(child, depth + 1);
                     },
                     else => {},
                 }
             },
             .builtin_call_two, .builtin_call_two_comma, .builtin_call, .builtin_call_comma => {
-                var buf: [2]Ast.Node.Index = undefined;
-                const params = ast.builtinCallParams(&buf, node) orelse return;
                 if (!std.mem.eql(u8, ast.tokenSlice(ast.nodeMainToken(node)), "@import")) return;
-                if (params.len < 1 or ast.nodeTag(params[0]) != .string_literal) return;
-                const lit = ast.tokenSlice(ast.nodeMainToken(params[0]));
-                const import_str = std.zig.string_literal.parseAlloc(r.arena, lit) catch return;
+                const import_str = importString(r.arena, ast, node) orelse return;
                 if (Walk.modules.contains(import_str)) return;
                 if (std.mem.endsWith(u8, import_str, ".zig")) {
                     const resolved = try std.fs.path.resolvePosix(r.arena, &.{ file.path(), "..", import_str });
                     if (!Walk.files.contains(resolved)) try r.addNeed(resolved, false);
-                } else if (std.mem.indexOfScalar(u8, import_str, '.') == null) {
+                } else if (!std.mem.endsWith(u8, import_str, ".zon")) {
                     try r.addNeed(import_str, true);
                 }
             },
@@ -336,44 +532,92 @@ const Run = struct {
 
     // ------------------------------------------------ resolution
 
-    fn followAliases(r: *Run, start: Decl.Index, hops: ?*std.ArrayList(Hop)) Oom!Decl.Index {
+    const Followed = struct { decl: Decl.Index, cyclic: bool };
+
+    /// Follows alias hops; a revisited decl or more than `max_alias_hops`
+    /// hops is reported as a cycle instead of looping.
+    fn followAliases(r: *Run, start: Decl.Index, hops: ?*std.ArrayList(Hop)) Oom!Followed {
+        var seen: std.AutoHashMapUnmanaged(u32, void) = .empty;
         var cur = start;
         var n: u32 = 0;
-        while (n < max_alias_hops) : (n += 1) {
+        while (true) : (n += 1) {
+            if (n >= max_alias_hops or (try seen.getOrPut(r.arena, declToInt(cur))).found_existing)
+                return .{ .decl = cur, .cyclic = true };
             try r.needDecl(cur, 0);
-            switch (cur.get().categorize()) {
+            switch (r.catDecl(cur, 0)) {
                 .alias => |next| {
-                    if (next == .none or declToInt(next) >= Walk.decls.items.len or next == cur) break;
+                    if (next == .none or declToInt(next) >= Walk.decls.items.len) break;
                     if (hops) |h| try h.append(r.arena, .{ .decl = cur, .how = .alias, .text = try r.valueText(cur) });
                     cur = next;
                 },
                 else => break,
             }
         }
-        return cur;
+        return .{ .decl = cur, .cyclic = false };
     }
 
-    /// The container a decl denotes: itself, the struct a type function
+    /// The container(s) a decl denotes: itself, the struct a type function
     /// returns, or the struct an alias/call chain ends at.
-    fn containerOf(r: *Run, decl_idx: Decl.Index, hops: ?*std.ArrayList(Hop), depth: u32) Oom!?Container {
-        if (depth > 16) return null;
-        const d = try r.followAliases(decl_idx, hops);
+    fn containerOf(r: *Run, decl_idx: Decl.Index, hops: ?*std.ArrayList(Hop), depth: u32) Oom!Containers {
+        if (depth > 16) return .none;
+        const f = try r.followAliases(decl_idx, hops);
+        if (f.cyclic) {
+            if (r.cycle == null) r.cycle = decl_idx;
+            return .none;
+        }
+        const d = f.decl;
         const decl = d.get();
-        switch (decl.categorize()) {
-            .namespace, .container => |node| return .{ .file = decl.file, .node = node, .owner = d },
+        switch (r.catDecl(d, 0)) {
+            .namespace, .container => |node| return .{ .one = .{ .file = decl.file, .node = node, .owner = d } },
             .type_function => {
-                const ret = typeFnReturnExpr(d) orelse return null;
-                try r.needExpr(decl.file, ret, 0);
-                if (hops) |h| try h.append(r.arena, .{ .decl = d, .how = .returns, .text = try r.nodeText(decl.file, ret, 200) });
-                return r.containerOfExpr(decl.file, ret, d, hops, depth + 1);
+                var returns: std.ArrayList(Ast.Node.Index) = .empty;
+                try collectReturns(r.arena, decl.file.get_ast(), d, &returns);
+                var variants: std.ArrayList(Variant) = .empty;
+                var single_text: []const u8 = "";
+                for (returns.items) |ret| {
+                    if (r.callsSelf(decl.file, ret, d)) continue;
+                    try r.needExpr(decl.file, ret, 0);
+                    const text = try r.nodeText(decl.file, ret, 200);
+                    switch (try r.containerOfExpr(decl.file, ret, d, null, depth + 1)) {
+                        .none => {},
+                        .one => |c| try addVariant(r.arena, &variants, .{ .container = c, .text = text }),
+                        .many => |vs| for (vs) |v| try addVariant(r.arena, &variants, v),
+                    }
+                    single_text = text;
+                }
+                switch (variants.items.len) {
+                    0 => return .none,
+                    1 => {
+                        if (hops) |h| try h.append(r.arena, .{ .decl = d, .how = .returns, .text = single_text });
+                        // Re-run with hops so the chain behind a single call is recorded.
+                        if (hops != null) for (returns.items) |ret| {
+                            if (r.callsSelf(decl.file, ret, d)) continue;
+                            return r.containerOfExpr(decl.file, ret, d, hops, depth + 1);
+                        };
+                        return .{ .one = variants.items[0].container };
+                    },
+                    else => return .{ .many = variants.items },
+                }
             },
             .type => {
-                const vn = decl.value_node() orelse return null;
+                const vn = decl.value_node() orelse return .none;
                 try r.needExpr(decl.file, vn, 0);
                 return r.containerOfExpr(decl.file, vn, d, hops, depth + 1);
             },
-            else => return null,
+            else => return .none,
         }
+    }
+
+    /// True when `node` is a call back into type function `self` (as in
+    /// `if (a == null) return Aligned(T, null);`), which adds no new shape.
+    fn callsSelf(r: *Run, file: File.Index, node: Ast.Node.Index, self: Decl.Index) bool {
+        const ast = file.get_ast();
+        var buf: [1]Ast.Node.Index = undefined;
+        const call = ast.fullCall(&buf, node) orelse return false;
+        return switch (r.catExpr(file, call.ast.fn_expr, 0)) {
+            .alias => |a| a == self,
+            else => false,
+        };
     }
 
     fn containerOfExpr(
@@ -383,46 +627,83 @@ const Run = struct {
         owner: Decl.Index,
         hops: ?*std.ArrayList(Hop),
         depth: u32,
-    ) Oom!?Container {
-        if (depth > 16) return null;
+    ) Oom!Containers {
+        if (depth > 16) return .none;
         const ast = file.get_ast();
-        if (isContainerNode(ast, node)) return .{ .file = file, .node = node, .owner = owner };
+        if (isContainerNode(ast, node)) return .{ .one = .{ .file = file, .node = node, .owner = owner } };
         switch (ast.nodeTag(node)) {
             .call_one, .call_one_comma, .call, .call_comma => {
                 var buf: [1]Ast.Node.Index = undefined;
                 const call = ast.fullCall(&buf, node).?;
-                return switch (file.categorize_expr(call.ast.fn_expr)) {
+                return switch (r.catExpr(file, call.ast.fn_expr, 0)) {
                     .alias => |callee| r.containerOf(callee, hops, depth + 1),
-                    else => null,
+                    else => .none,
                 };
             },
             .grouped_expression => return r.containerOfExpr(file, ast.nodeData(node).node_and_token[0], owner, hops, depth + 1),
-            .identifier, .field_access => return switch (file.categorize_expr(node)) {
+            .identifier, .field_access => return switch (r.catExpr(file, node, 0)) {
                 .alias => |a| r.containerOf(a, hops, depth + 1),
-                .namespace, .container => |n| .{ .file = file, .node = n, .owner = owner },
-                else => null,
+                .namespace, .container => |n| .{ .one = .{ .file = file, .node = n, .owner = owner } },
+                else => .none,
             },
-            else => return null,
+            else => return .none,
         }
     }
 
     fn childOfDecl(r: *Run, decl_idx: Decl.Index, name: []const u8) Oom!?Decl.Index {
-        const c = (try r.containerOf(decl_idx, null, 0)) orelse return null;
-        return childOf(c, name);
+        return switch (try r.containerOf(decl_idx, null, 0)) {
+            .none => null,
+            .one => |c| childOf(c, name),
+            .many => |vs| for (vs) |v| {
+                if (childOf(v.container, name)) |child| break child;
+            } else null,
+        };
+    }
+
+    /// The member `name` when every variant declares it with the same
+    /// signature (`EnumIndexer` returns one of three structs that all have
+    /// `indexOf(e: E) usize`); null when the answer depends on the branch.
+    fn commonChild(r: *Run, vs: []const Variant, name: []const u8) Oom!?Decl.Index {
+        var first: ?Decl.Index = null;
+        var first_sig: []const u8 = "";
+        for (vs) |v| {
+            const child = childOf(v.container, name) orelse return null;
+            const sig = try r.sigText(child);
+            if (first == null) {
+                first = child;
+                first_sig = sig;
+            } else if (!std.mem.eql(u8, sig, first_sig)) return null;
+        }
+        return first;
     }
 
     const Resolved = union(enum) {
         decl: Decl.Index,
         field: struct { container: Container, node: Ast.Node.Index },
         missing: struct { prefix: Decl.Index, at: usize, not_container: bool },
+        ambiguous: struct { prefix: Decl.Index, at: usize, variants: []const Variant },
+        cycle: struct { decl: Decl.Index, at: usize },
         no_module,
     };
 
     fn resolveFrom(r: *Run, start: Decl.Index, parts: []const []const u8, offset: usize) Oom!Resolved {
         var cur = start;
         for (parts, 0..) |part, i| {
-            const c = (try r.containerOf(cur, null, 0)) orelse
-                return .{ .missing = .{ .prefix = cur, .at = offset + i, .not_container = true } };
+            r.cycle = null;
+            r.exhausted = false;
+            const cs = try r.containerOf(cur, null, 0);
+            if (r.cycle != null or r.exhausted) return .{ .cycle = .{ .decl = cur, .at = offset + i } };
+            const c = switch (cs) {
+                .none => return .{ .missing = .{ .prefix = cur, .at = offset + i, .not_container = true } },
+                .many => |vs| {
+                    if (try r.commonChild(vs, part)) |child| {
+                        cur = child;
+                        continue;
+                    }
+                    return .{ .ambiguous = .{ .prefix = cur, .at = offset + i, .variants = vs } };
+                },
+                .one => |c| c,
+            };
             if (childOf(c, part)) |child| {
                 cur = child;
                 continue;
@@ -449,7 +730,9 @@ const Run = struct {
             try path.appendSlice(r.arena, base_dir);
             for (parts[1 .. k + 1]) |p| {
                 if (path.items.len > 0) try path.append(r.arena, '/');
-                try path.appendSlice(r.arena, p);
+                // A directory like `25519` can only be spelled `@"25519"`.
+                const plain = if (p.len >= 3 and std.mem.startsWith(u8, p, "@\"") and p[p.len - 1] == '"') p[2 .. p.len - 1] else p;
+                try path.appendSlice(r.arena, plain);
             }
             try path.appendSlice(r.arena, ".zig");
             if (Walk.files.getIndex(path.items)) |fi| {
@@ -464,29 +747,39 @@ const Run = struct {
 
     // ------------------------------------------------ op 0: show
 
+    /// `query` is the symbol path with one segment per line, so quoted
+    /// identifiers like `@"a.b"` survive.
     fn show(r: *Run, query: []const u8) Oom!void {
         var parts: std.ArrayList([]const u8) = .empty;
-        var it = std.mem.splitScalar(u8, query, '.');
-        while (it.next()) |p| {
-            if (p.len == 0) continue;
-            try parts.append(r.arena, p);
-        }
+        var it = std.mem.splitScalar(u8, query, '\n');
+        while (it.next()) |p| try parts.append(r.arena, p);
         var j: Json = .{ .list = &out };
-        if (parts.items.len == 0) {
+        for (parts.items) |p| if (p.len == 0) {
             try j.beginObject();
             try j.field("status", "bad_query");
             return j.endObject();
-        }
+        };
 
-        const res = try r.resolve(parts.items);
+        var res = try r.resolve(parts.items);
         var hops: std.ArrayList(Hop) = .empty;
         var target: Decl.Index = .none;
-        var container: ?Container = null;
+        var containers: Containers = .none;
         if (res == .decl) {
-            target = try r.followAliases(res.decl, &hops);
-            // Hops recorded by containerOf extend the alias hops already in `hops`.
-            container = try r.containerOf(target, &hops, 0);
-            if (container) |c| try r.needMembers(c);
+            r.cycle = null;
+            r.exhausted = false;
+            const f = try r.followAliases(res.decl, &hops);
+            target = f.decl;
+            if (f.cyclic) {
+                res = .{ .cycle = .{ .decl = res.decl, .at = parts.items.len } };
+            } else {
+                // Hops recorded by containerOf extend the alias hops already in `hops`.
+                containers = try r.containerOf(target, &hops, 0);
+                if (r.cycle != null or r.exhausted) res = .{ .cycle = .{ .decl = res.decl, .at = parts.items.len } };
+                switch (containers) {
+                    .one => |c| try r.needMembers(c),
+                    else => {},
+                }
+            }
         }
         if (r.hasNeeds()) return r.emitNeeds(&j);
 
@@ -496,6 +789,27 @@ const Run = struct {
                 try j.field("status", "no_module");
                 try j.field("module", parts.items[0]);
             },
+            .cycle => |cy| {
+                try j.field("status", "cycle");
+                try j.key("at");
+                try j.int(cy.at);
+                try j.key("decl");
+                try r.emitDecl(&j, cy.decl, false);
+                try j.key("chain");
+                try j.beginArray();
+                var seen: std.AutoHashMapUnmanaged(u32, void) = .empty;
+                var cur = cy.decl;
+                var n: u32 = 0;
+                while (n < 8) : (n += 1) {
+                    if ((try seen.getOrPut(r.arena, declToInt(cur))).found_existing) break;
+                    try j.string(try r.sigText(cur));
+                    switch (r.catDecl(cur, 0)) {
+                        .alias => |next| cur = next,
+                        else => break,
+                    }
+                }
+                try j.endArray();
+            },
             .missing => |m| {
                 try j.field("status", "missing");
                 try j.key("at");
@@ -503,17 +817,29 @@ const Run = struct {
                 try j.key("not_container");
                 try j.boolean(m.not_container);
                 try j.key("prefix");
-                try r.emitDecl(&j, try r.followAliases(m.prefix, null), false);
-                if (try r.containerOf(m.prefix, null, 0)) |c| {
-                    try j.key("members");
-                    try j.beginArray();
-                    try r.forEachMember(c, &j, emitMemberName);
-                    try j.endArray();
-                    try j.key("fields");
-                    try j.beginArray();
-                    try r.forEachField(c, &j, emitFieldName);
-                    try j.endArray();
+                try r.emitDecl(&j, (try r.followAliases(m.prefix, null)).decl, false);
+                switch (try r.containerOf(m.prefix, null, 0)) {
+                    .one => |c| {
+                        try j.key("members");
+                        try j.beginArray();
+                        try r.forEachMember(c, &j, emitMemberName);
+                        try j.endArray();
+                        try j.key("fields");
+                        try j.beginArray();
+                        try r.forEachField(c, &j, emitFieldName);
+                        try j.endArray();
+                    },
+                    else => {},
                 }
+            },
+            .ambiguous => |a| {
+                try j.field("status", "ambiguous");
+                try j.key("at");
+                try j.int(a.at);
+                try j.key("prefix");
+                try r.emitDecl(&j, a.prefix, true);
+                try j.key("variants");
+                try r.emitVariants(&j, a.variants);
             },
             .field => |f| {
                 try j.field("status", "field");
@@ -542,9 +868,16 @@ const Run = struct {
                     try j.key("target");
                     try r.emitDecl(&j, target, true);
                 }
-                if (container) |c| {
-                    try j.key("container");
-                    try r.emitContainer(&j, c);
+                switch (containers) {
+                    .none => {},
+                    .one => |c| {
+                        try j.key("container");
+                        try r.emitContainer(&j, c);
+                    },
+                    .many => |vs| {
+                        try j.key("variants");
+                        try r.emitVariants(&j, vs);
+                    },
                 }
                 const parent = d.get().parent;
                 if (parent != .none) {
@@ -556,18 +889,41 @@ const Run = struct {
         try j.endObject();
     }
 
+    fn emitVariants(r: *Run, j: *Json, vs: []const Variant) Oom!void {
+        try j.beginArray();
+        for (vs) |v| {
+            const ast = v.container.file.get_ast();
+            try j.beginObject();
+            try j.field("text", v.text);
+            try j.field("kind", containerKind(ast, v.container.node));
+            try j.field("file", v.container.file.path());
+            try j.key("line");
+            try j.int(try lineOf(v.container.file, ast.firstToken(v.container.node)));
+            try j.key("members");
+            try j.beginArray();
+            try r.forEachMember(v.container, j, emitMemberName);
+            try r.forEachField(v.container, j, emitFieldName);
+            try j.endArray();
+            try j.endObject();
+        }
+        try j.endArray();
+    }
+
     fn emitNeeds(r: *Run, j: *Json) Oom!void {
         try j.beginObject();
         try j.field("status", "need");
         try j.key("files");
-        try j.beginArray();
-        for (r.need_files.items) |p| try j.string(p);
-        try j.endArray();
+        try r.emitNeedList(j, r.need_files.items);
         try j.key("modules");
-        try j.beginArray();
-        for (r.need_modules.items) |m| try j.string(m);
-        try j.endArray();
+        try r.emitNeedList(j, r.need_modules.items);
         try j.endObject();
+    }
+
+    fn emitNeedList(r: *Run, j: *Json, needs: []const []const u8) Oom!void {
+        _ = r;
+        try j.beginArray();
+        for (needs) |n| try j.string(n);
+        try j.endArray();
     }
 
     /// Loads what member categorization needs (aliases to other files).
@@ -669,7 +1025,7 @@ const Run = struct {
         try j.field("file", decl.file.path());
         try j.key("line");
         try j.int(try lineOf(decl.file, ast.firstToken(decl.ast_node)));
-        const cat = decl.categorize();
+        const cat = r.catDecl(d, 0);
         try j.field("cat", @tagName(cat));
         if (detail) {
             try j.field("sig", try r.sigText(d));
@@ -678,8 +1034,10 @@ const Run = struct {
                 if (doc.len > 0) try j.field("doc", doc);
             }
             if (cat == .alias) {
-                const target = try r.followAliases(d, null);
-                try j.field("alias_cat", @tagName(target.get().categorize()));
+                const f = try r.followAliases(d, null);
+                const target = f.decl;
+                if (f.cyclic) try j.field("alias_cycle", "true");
+                try j.field("alias_cat", @tagName(r.catDecl(target, 0)));
                 try j.field("alias_fqn", try r.fqn(target));
                 try j.field("alias_sig", try r.sigText(target));
                 if (target.get().extra_info().first_doc_comment.unwrap()) |t| {
@@ -731,15 +1089,19 @@ const Run = struct {
             try r.indexEntry(j, d, child_fqn);
             // Recurse only into containers defined right here, so every decl
             // is listed once under the path where it is declared.
-            const inner: ?Ast.Node.Index = switch (decl.categorize()) {
-                .namespace, .container => |n| if (n != .root) n else null,
-                .type_function => blk: {
-                    const ret = typeFnReturnExpr(d) orelse break :blk null;
-                    break :blk if (isContainerNode(ast, ret)) ret else null;
+            switch (r.catDecl(d, 0)) {
+                .namespace, .container => |n| if (n != .root) {
+                    try r.indexContainer(j, .{ .file = c.file, .node = n, .owner = d }, child_fqn, depth + 1);
                 },
-                else => null,
-            };
-            if (inner) |n| try r.indexContainer(j, .{ .file = c.file, .node = n, .owner = d }, child_fqn, depth + 1);
+                .type_function => {
+                    var returns: std.ArrayList(Ast.Node.Index) = .empty;
+                    try collectReturns(r.arena, ast, d, &returns);
+                    for (returns.items) |ret| if (isContainerNode(ast, ret)) {
+                        try r.indexContainer(j, .{ .file = c.file, .node = ret, .owner = d }, child_fqn, depth + 1);
+                    };
+                },
+                else => {},
+            }
         }
     }
 
@@ -748,11 +1110,10 @@ const Run = struct {
         const ast = decl.file.get_ast();
         try j.beginArray();
         try j.string(fqn_text);
-        try j.string(@tagName(decl.categorize()));
+        try j.string(@tagName(r.catDecl(d, 0)));
         try j.int(fileToInt(decl.file));
         try j.int(try lineOf(decl.file, ast.firstToken(decl.ast_node)));
-        const sig = try r.sigText(d);
-        try j.string(if (sig.len > 160) sig[0..160] else sig);
+        try j.string(utf8Prefix(try r.sigText(d), 160));
         const info = decl.extra_info();
         var first_line: []const u8 = "";
         if (info.first_doc_comment.unwrap()) |t| {
@@ -922,10 +1283,107 @@ const Run = struct {
 
 // ---------------------------------------------------------------- pure helpers
 
+fn isTypeish(c: Walk.Category) bool {
+    return switch (c) {
+        .type, .namespace, .container, .error_set, .type_function => true,
+        else => false,
+    };
+}
+
+/// The string literal of `@import("...")`, or null.
+fn importString(arena: std.mem.Allocator, ast: *const Ast, node: Ast.Node.Index) ?[]const u8 {
+    var buf: [2]Ast.Node.Index = undefined;
+    const params = ast.builtinCallParams(&buf, node) orelse return null;
+    if (params.len < 1 or ast.nodeTag(params[0]) != .string_literal) return null;
+    const lit = ast.tokenSlice(ast.nodeMainToken(params[0]));
+    return std.zig.string_literal.parseAlloc(arena, lit) catch null;
+}
+
+/// Every value a type function can return, in source order: `return`
+/// statements anywhere in its body (not in nested functions or containers),
+/// with `if`/`switch` return values split into their branches.
+fn collectReturns(arena: std.mem.Allocator, ast: *const Ast, d: Decl.Index, list: *std.ArrayList(Ast.Node.Index)) Oom!void {
+    const decl = d.get();
+    if (ast.nodeTag(decl.ast_node) != .fn_decl) return;
+    const body = ast.nodeData(decl.ast_node).node_and_node[1];
+    const lo = ast.firstToken(body);
+    const hi = ast.lastToken(body);
+    var nested: std.ArrayList([2]Ast.TokenIndex) = .empty;
+    var returns: std.ArrayList(Ast.Node.Index) = .empty;
+    for (0..ast.nodes.len) |ni| {
+        const n: Ast.Node.Index = @enumFromInt(ni);
+        const tag = ast.nodeTag(n);
+        if (tag != .fn_decl and tag != .@"return" and !isContainerNode(ast, n)) continue;
+        const first = ast.firstToken(n);
+        if (first <= lo or first > hi) continue;
+        if (tag == .@"return") try returns.append(arena, n) else try nested.append(arena, .{ first, ast.lastToken(n) });
+    }
+    const Ctx = struct {
+        ast: *const Ast,
+        fn lessThan(ctx: @This(), a: Ast.Node.Index, b: Ast.Node.Index) bool {
+            return ctx.ast.firstToken(a) < ctx.ast.firstToken(b);
+        }
+    };
+    std.mem.sort(Ast.Node.Index, returns.items, Ctx{ .ast = ast }, Ctx.lessThan);
+    outer: for (returns.items) |ret| {
+        const t = ast.firstToken(ret);
+        for (nested.items) |range| if (t > range[0] and t <= range[1]) continue :outer;
+        const expr = ast.nodeData(ret).opt_node.unwrap() orelse continue;
+        try splitBranches(arena, ast, expr, list, 0);
+    }
+}
+
+fn splitBranches(arena: std.mem.Allocator, ast: *const Ast, node: Ast.Node.Index, list: *std.ArrayList(Ast.Node.Index), depth: u32) Oom!void {
+    if (depth > 8) return list.append(arena, node);
+    switch (ast.nodeTag(node)) {
+        .if_simple, .@"if" => {
+            const full = ast.fullIf(node).?;
+            const else_expr = full.ast.else_expr.unwrap() orelse return list.append(arena, node);
+            try splitBranches(arena, ast, full.ast.then_expr, list, depth + 1);
+            try splitBranches(arena, ast, else_expr, list, depth + 1);
+        },
+        .@"switch", .switch_comma => {
+            const full = ast.fullSwitch(node).?;
+            for (full.ast.cases) |case_node| {
+                const case = ast.fullSwitchCase(case_node).?;
+                try splitBranches(arena, ast, case.ast.target_expr, list, depth + 1);
+            }
+        },
+        .grouped_expression => try splitBranches(arena, ast, ast.nodeData(node).node_and_token[0], list, depth + 1),
+        else => try list.append(arena, node),
+    }
+}
+
+/// Adds a variant unless the same container is already listed.
+fn addVariant(arena: std.mem.Allocator, list: *std.ArrayList(Variant), v: Variant) Oom!void {
+    for (list.items) |existing| {
+        if (existing.container.file == v.container.file and existing.container.node == v.container.node) return;
+    }
+    try list.append(arena, v);
+}
+
+/// The longest prefix of `s` of at most `max` bytes that ends on a UTF-8
+/// code point boundary.
+fn utf8Prefix(s: []const u8, max: usize) []const u8 {
+    if (s.len <= max) return s;
+    var end = max;
+    while (end > 0 and (s[end] & 0xC0) == 0x80) end -= 1;
+    return s[0..end];
+}
+
+/// Scopes key names by their source token, so `@"i386"` and `i386` differ;
+/// try the other spelling too.
 fn childOf(c: Container, name: []const u8) ?Decl.Index {
     const file = c.file.get();
     const scope = file.scopes.get(c.node) orelse return null;
-    const child_node = scope.get_child(name) orelse return null;
+    const child_node = scope.get_child(name) orelse other: {
+        var buf: [256]u8 = undefined;
+        const alt = if (name.len >= 3 and std.mem.startsWith(u8, name, "@\"") and name[name.len - 1] == '"')
+            name[2 .. name.len - 1]
+        else
+            std.fmt.bufPrint(&buf, "@\"{s}\"", .{name}) catch return null;
+        break :other scope.get_child(alt) orelse return null;
+    };
     return file.node_decls.get(child_node);
 }
 
@@ -1012,22 +1470,6 @@ fn enclosingContainer(ast: *const Ast, member: Ast.Node.Index) ?Ast.Node.Index {
     return best;
 }
 
-/// The expression a type function returns: its last top-level `return`.
-fn typeFnReturnExpr(d: Decl.Index) ?Ast.Node.Index {
-    const decl = d.get();
-    const ast = decl.file.get_ast();
-    if (ast.nodeTag(decl.ast_node) != .fn_decl) return null;
-    const body = ast.nodeData(decl.ast_node).node_and_node[1];
-    var buf: [2]Ast.Node.Index = undefined;
-    const stmts = ast.blockStatements(&buf, body) orelse return null;
-    var i = stmts.len;
-    while (i > 0) {
-        i -= 1;
-        if (ast.nodeTag(stmts[i]) == .@"return") return ast.nodeData(stmts[i]).opt_node.unwrap();
-    }
-    return null;
-}
-
 /// How a function takes its receiver: "value" / "ptr" / "const_ptr" when
 /// the first parameter is the enclosing type (`Self`, `@This()`, its name).
 fn selfKind(d: Decl.Index) ?[]const u8 {
@@ -1070,7 +1512,7 @@ fn firstSentence(doc: []const u8) []const u8 {
             return para[0 .. i + 1];
         }
     }
-    return if (para.len > 200) para[0..200] else para;
+    return utf8Prefix(para, 200);
 }
 
 fn noSpaceAfter(tag: std.zig.Token.Tag) bool {

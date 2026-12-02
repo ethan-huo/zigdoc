@@ -5,8 +5,11 @@ import type {
 	FieldInfo,
 	Hop,
 	ShowResult,
+	Variant,
 } from './doc-types.ts'
 import type { Hit } from './search.ts'
+
+import { formatSegments } from './query-syntax.ts'
 
 export type RenderContext = {
 	zigVersion: string
@@ -55,8 +58,15 @@ export function firstSentence(doc: string | undefined): string {
 	}
 	let s = para.slice(0, end)
 	if (s.length > MEMBER_DOC_CHARS)
-		s = `${s.slice(0, MEMBER_DOC_CHARS - 1).trimEnd()}…`
+		s = `${cut(s, MEMBER_DOC_CHARS - 1).trimEnd()}…`
 	return s
+}
+
+/** The first `max` UTF-16 units of `s`, never splitting a surrogate pair. */
+function cut(s: string, max: number): string {
+	if (s.length <= max) return s
+	const last = s.charCodeAt(max - 1)
+	return s.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max)
 }
 
 function isDeprecated(doc: string | undefined): boolean {
@@ -230,7 +240,7 @@ function groupMembers(
 const FIELD_TYPE_CHARS = 120
 
 function clip(text: string, max: number): string {
-	return text.length > max ? `${text.slice(0, max - 1)}…` : text
+	return text.length > max ? `${cut(text, max - 1)}…` : text
 }
 
 function fieldLine(f: FieldInfo): string {
@@ -371,6 +381,13 @@ function renderFound(
 		if (body.length > 0) out.push('', ...body)
 		return out.join('\n')
 	}
+	if (r.variants) {
+		out.push(header(query, ctx, target.file, target.line))
+		out.push(target.sig || target.name)
+		if (target.doc) out.push('', clipDoc(target.doc, ctx.full))
+		out.push('', ...variantLines(target, r.variants, ctx))
+		return out.join('\n')
+	}
 	// A function, constant or variable.
 	out.push(header(query, ctx, target.file, target.line))
 	if (r.decl.cat === 'alias') {
@@ -434,14 +451,91 @@ export function leadLines(leads: Leads): string[] {
 	]
 }
 
+function variantLines(
+	owner: DeclInfo,
+	variants: Variant[],
+	ctx: RenderContext,
+): string[] {
+	const n = variants.length
+	const isFn = effectiveCat(owner) === 'type_function'
+	const out = [
+		isFn
+			? `${owner.name} returns one of ${n} containers depending on its arguments:`
+			: `${owner.name} is one of ${n} containers; which one depends on comptime arguments zigdoc does not evaluate:`,
+	]
+	for (const v of variants) {
+		const members =
+			v.members.length > 0 ? v.members.join(', ') : 'no public members'
+		out.push(
+			`  ${v.kind} · ${ctx.path(v.file)}:${v.line} · ${clip(members, 90)}`,
+		)
+		if (v.text) out.push(`    return ${clip(v.text, 96)};`)
+	}
+	out.push(
+		isFn
+			? `members depend on the call; query an instantiation in your code or read the branches above`
+			: `read the branches above to see which one applies`,
+	)
+	return out
+}
+
+function renderAmbiguous(
+	segments: string[],
+	r: Extract<ShowResult, { status: 'ambiguous' }>,
+	ctx: RenderContext,
+): string {
+	const query = formatSegments(segments)
+	const resolved = formatSegments(segments.slice(0, r.at))
+	const out = [
+		`ambiguous: ${query} · zig ${ctx.zigVersion}`,
+		`resolved up to: ${resolved} (${ctx.path(r.prefix.file)}:${r.prefix.line})`,
+		r.prefix.sig || r.prefix.name,
+		'',
+		...variantLines(r.prefix, r.variants, ctx),
+	]
+	return out.join('\n')
+}
+
+function renderCycle(
+	segments: string[],
+	r: Extract<ShowResult, { status: 'cycle' }>,
+	ctx: RenderContext,
+): string {
+	const out = [
+		`cannot resolve: ${formatSegments(segments)} · zig ${ctx.zigVersion}`,
+		`alias chain loops or exceeds the hop limit at ${r.decl.fqn} (${ctx.path(r.decl.file)}:${r.decl.line}):`,
+		...r.chain.map((sig) => `  ${sig};`),
+	]
+	return out.join('\n')
+}
+
+function renderUnavailable(
+	segments: string[],
+	r: Extract<ShowResult, { status: 'unavailable' }>,
+	ctx: RenderContext,
+): string {
+	const why = {
+		generated: 'its source is produced by a build step; run `zig build` first',
+		unresolved: 'zigdoc cannot place its root source file',
+		missing_file:
+			'its root source file does not exist (yet); run `zig build` if a step writes it',
+	}[r.reason]
+	return [
+		`not readable: ${formatSegments(segments)} · zig ${ctx.zigVersion}`,
+		`module \`${r.module}\` is in the build graph, but ${why}`,
+		`source: ${r.source}`,
+	].join('\n')
+}
+
 export function renderMissing(
-	query: string,
+	segments: string[],
 	r: Extract<ShowResult, { status: 'missing' }>,
 	ctx: RenderContext,
 	leads: Leads,
 ): string {
-	const parts = query.split('.')
-	const resolved = parts.slice(0, r.at).join('.')
+	const query = formatSegments(segments)
+	const parts = segments
+	const resolved = formatSegments(parts.slice(0, r.at))
 	const missing = parts[r.at] ?? ''
 	const out = [`not found: ${query} · zig ${ctx.zigVersion}`]
 	const where = `${ctx.path(r.prefix.file)}`
@@ -469,10 +563,11 @@ export function renderMissing(
 }
 
 export function renderShow(
-	query: string,
+	segments: string[],
 	r: ShowResult,
 	ctx: RenderContext,
 ): string {
+	const query = formatSegments(segments)
 	switch (r.status) {
 		case 'found':
 			return renderFound(query, r, ctx)
@@ -486,6 +581,12 @@ export function renderShow(
 		}
 		case 'bad_query':
 			return `bad query: ${JSON.stringify(query)}`
+		case 'ambiguous':
+			return renderAmbiguous(segments, r, ctx)
+		case 'cycle':
+			return renderCycle(segments, r, ctx)
+		case 'unavailable':
+			return renderUnavailable(segments, r, ctx)
 		case 'no_module':
 		case 'missing':
 			throw new Error('rendered by the caller with suggestions')
@@ -497,14 +598,25 @@ export function renderSearch(
 	hits: Hit[],
 	total: number,
 	ctx: RenderContext,
+	projectError?: string,
 ): string {
 	const out = [
 		`search ${JSON.stringify(term)} · zig ${ctx.zigVersion} · ${hits.length} of ${total}`,
 	]
+	if (projectError)
+		out.push(
+			`warning: std only — the build project could not be indexed: ${firstLine(projectError)}`,
+		)
 	for (const h of hits) out.push(`${h.fqn}${h.sig ? `  ${h.sig}` : ''}`)
 	if (hits.length === 0)
 		out.push(
-			'no matches (search covers std and, inside a build project, its modules)',
+			projectError
+				? 'no matches in std'
+				: 'no matches (search covers std and, inside a build project, its modules)',
 		)
 	return out.join('\n')
+}
+
+function firstLine(text: string): string {
+	return clip(text.split('\n')[0] ?? '', 160)
 }

@@ -47,3 +47,13 @@ test('packageName makes a Zig identifier', () => {
 	expect(packageName('my-app')).toBe('my_app')
 	expect(packageName('2048')).toBe('_2048')
 })
+
+describe('UTF-8 truncation', () => {
+	test('a clipped first sentence never ends in half a surrogate pair', () => {
+		const s = firstSentence('😀'.repeat(80))
+		expect(s.endsWith('…')).toBe(true)
+		const body = s.slice(0, -1)
+		const last = body.charCodeAt(body.length - 1)
+		expect(last >= 0xd800 && last <= 0xdbff).toBe(false)
+	})
+})
