@@ -1,0 +1,5 @@
+{
+	"$schema": "https://raw.githubusercontent.com/fallow-rs/fallow/main/schema.json",
+	// zig comes from the user's system (Zig 0.17+), never from npm.
+	"ignoreBinaries": ["zig"],
+}

@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: celados-linux
+    env:
+      CELADOS_NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6.0.2
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: latest
+      - uses: celados/.github/actions/setup-celados-npm@setup-celados-npm-v1
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      - run: bun run build

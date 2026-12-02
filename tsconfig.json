@@ -1,0 +1,5 @@
+{
+	"extends": "@celados/harness/tsconfig/bun.json",
+	"compilerOptions": { "noUncheckedIndexedAccess": true },
+	"include": ["src/**/*.ts"]
+}

@@ -1,4 +1,13 @@
-zig-out/
+node_modules/
+dist/
+.claude/worktrees/
+.npmrc
 .zig-cache/
-.agents/
+zig-out/
 zig-pkg/
+# Project-local agent skills are installed by `zigdoc skill.install`; only the
+# release skill for this repo is tracked.
+/.agents/*
+!/.agents/skills/
+/.agents/skills/*
+!/.agents/skills/release/
