@@ -419,11 +419,22 @@ export function nearNames(want: string, names: string[], limit = 6): string[] {
 		.map((x) => x.n)
 }
 
+/** Symbols elsewhere that a failed lookup may have meant. */
+export type Leads = { label: string; hits: Hit[] }
+
+export function leadLines(leads: Leads): string[] {
+	if (leads.hits.length === 0) return []
+	return [
+		`${leads.label}:`,
+		...leads.hits.map((h) => `  ${h.fqn}${h.sig ? `  ${h.sig}` : ''}`),
+	]
+}
+
 export function renderMissing(
 	query: string,
 	r: Extract<ShowResult, { status: 'missing' }>,
 	ctx: RenderContext,
-	elsewhere: Hit[],
+	leads: Leads,
 ): string {
 	const parts = query.split('.')
 	const resolved = parts.slice(0, r.at).join('.')
@@ -435,11 +446,7 @@ export function renderMissing(
 			? `resolved up to: ${resolved} (${where}:${r.prefix.line}) — a ${r.prefix.cat}, not a type with members`
 			: `resolved up to: ${resolved} (${where}) — no member \`${missing}\``,
 	)
-	if (elsewhere.length > 0) {
-		out.push('same name elsewhere:')
-		for (const h of elsewhere)
-			out.push(`  ${h.fqn}${h.sig ? `  ${h.sig}` : ''}`)
-	}
+	out.push(...leadLines(leads))
 	const names = [...(r.fields ?? []), ...(r.members ?? [])]
 	if (names.length > 0) {
 		const near = nearNames(missing, names)

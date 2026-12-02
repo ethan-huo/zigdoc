@@ -10,12 +10,14 @@ import packageJson from '../package.json' with { type: 'json' }
 import { initProject, installSkills } from './init.ts'
 import { expandQuery, QuerySyntaxError } from './query-syntax.ts'
 import {
+	leadLines,
 	renderMissing,
 	renderSearch,
 	renderShow,
+	type Leads,
 	type RenderContext,
 } from './render.ts'
-import { sameName, search } from './search.ts'
+import { isNoisy, sameName, search } from './search.ts'
 import { Session } from './session.ts'
 import { embedSkill } from './skill.embed.ts' with { type: 'macro' }
 
@@ -146,13 +148,21 @@ async function explainMissing(
 ): Promise<string> {
 	const indexes = await session.allIndexes()
 	const parts = query.split('.')
-	let elsewhere = sameName(indexes, lastSegment(query), query)
-	if (r.status === 'missing') {
-		const failing = parts[r.at]
-		if (elsewhere.length === 0 && failing && failing !== parts.at(-1))
-			elsewhere = sameName(indexes, failing, query)
-		return renderMissing(query, r, ctx, elsewhere)
+	let leads: Leads = {
+		label: 'same name elsewhere',
+		hits: sameName(indexes, lastSegment(query), query),
 	}
+	const failing = r.status === 'missing' ? parts[r.at] : undefined
+	if (leads.hits.length === 0 && failing && failing !== parts.at(-1))
+		leads.hits = sameName(indexes, failing, query)
+	// Renamed or reshaped APIs (`Futex` → `futexWait`) share no exact name;
+	// fall back to a name search for the last segment.
+	if (leads.hits.every((h) => isNoisy(h.fqn)))
+		leads = {
+			label: 'related names',
+			hits: search(indexes, lastSegment(query), 5).hits,
+		}
+	if (r.status === 'missing') return renderMissing(query, r, ctx, leads)
 	const names = await session.moduleNames()
 	const out = [`not found: ${query} · zig ${ctx.zigVersion}`]
 	const graph = await session.project()
@@ -161,11 +171,7 @@ async function explainMissing(
 			? `no module \`${r.module}\` — modules here: ${names.join(', ')}`
 			: `no module \`${r.module}\` — no build.zig above ${session.cwd}, so only std is available`,
 	)
-	if (elsewhere.length > 0) {
-		out.push('same name elsewhere:')
-		for (const h of elsewhere)
-			out.push(`  ${h.fqn}${h.sig ? `  ${h.sig}` : ''}`)
-	}
+	out.push(...leadLines(leads))
 	return out.join('\n')
 }
 

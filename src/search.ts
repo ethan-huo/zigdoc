@@ -9,6 +9,11 @@ export type Hit = { fqn: string; sig: string; doc: string }
 const NOISY =
 	/^std\.(os\.(linux|windows|uefi|wasi|plan9|emscripten|freebsd)|c\.|zig\.llvm|Target\.(x86|arm|aarch64|riscv|mips|powerpc|sparc|wasm|nvptx|amdgcn|avr|bpf|csky|hexagon|lanai|loongarch|m68k|msp430|s390x|spirv|ve|xtensa|propeller|kalimba|arc))/
 
+/** True when a symbol lives in a platform/generated namespace. */
+export function isNoisy(fqn: string): boolean {
+	return NOISY.test(fqn)
+}
+
 function lastSegment(fqn: string): string {
 	return fqn.slice(fqn.lastIndexOf('.') + 1)
 }
