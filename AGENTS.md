@@ -1,85 +1,35 @@
-# AGENTS.md
+# zigdoc
 
-## Zig Development
+An agent-native CLI (argc on Bun) that documents the Zig std and build.zig
+dependencies from the user's own `zig` (0.17+). Architecture and decisions:
+[docs/design.md](docs/design.md).
 
-Use `zigdoc` to discover current APIs for the Zig standard library and any third-party dependencies before coding.
-
-Examples:
-```bash
-zigdoc std.fs
-zigdoc std.posix.getuid
-zigdoc vaxis.Window
-```
-
-## Current Zig Patterns
-
-**ArrayList:**
-```zig
-var list: std.ArrayList(u32) = .empty;
-defer list.deinit(allocator);
-try list.append(allocator, 42);
-```
-
-**HashMap/StringHashMap (default to unmanaged):**
-```zig
-var map: std.StringHashMapUnmanaged(u32) = .empty;
-defer map.deinit(allocator);
-try map.put(allocator, "key", 42);
-```
-
-**stdout/stderr writer:**
-```zig
-var buf: [4096]u8 = undefined;
-var writer = std.fs.File.stdout().writer(&buf);
-defer writer.interface.flush() catch {};
-try writer.interface.print("hello {s}\n", .{"world"});
-```
-
-**build.zig executable:**
-```zig
-b.addExecutable(.{
-    .name = "foo",
-    .root_module = b.createModule(.{
-        .root_source_file = b.path("src/main.zig"),
-        .target = target,
-        .optimize = optimize,
-    }),
-});
-```
-
-**JSON writing:**
-```zig
-var buf: [4096]u8 = undefined;
-var writer = std.fs.File.stdout().writer(&buf);
-defer writer.interface.flush() catch {};
-
-var jw: std.json.Stringify = .{
-    .writer = &writer.interface,
-    .options = .{ .whitespace = .indent_2 },
-};
-try jw.write(my_struct);
-```
-
-**Allocating writer:**
-```zig
-var writer: std.Io.Writer.Allocating = .init(allocator);
-defer writer.deinit();
-try writer.writer.print("hello {s}", .{"world"});
-const output = try writer.toOwnedSlice();
-```
-
-## Zig Style
-
-- `camelCase` for functions and methods
-- lower-case `snake_case` for variables, parameters, and constants
-- `PascalCase` for types, structs, and enums
-- prefer `const foo: Type = .{ .field = value };` over `const foo = Type{ .field = value };`
-- preferred file order: `//!` module doc comment, `const Self = @This();`, imports, `const log = std.log.scoped(...)`
-- pass allocators explicitly; use `errdefer` for cleanup on error
-- keep tests inline with the code they cover; register them in `src/main.zig`
-
-## Safety
-
-- Add assertions at API boundaries and state transitions; avoid trivial assertions.
-- Keep functions small and push pure computation into helpers.
-- Comments should explain why, not what.
+- **Layout** — `src/` is the TS/argc shell; `core/doc.zig` and `core/cfg.zig`
+  are wasm glue, inlined into the bundle as text and compiled at runtime by the
+  user's zig. `test/fixtures/` is a two-package build.zig project;
+  `test/golden/` holds recorded output.
+- **Upstream stays upstream.** `core/doc.zig` builds against the installed
+  `lib/zig/docs/wasm/Walk.zig` unmodified. Do not vendor, fork or patch
+  Walk.zig/Decl.zig, and do not add a native build runner; adapt the glue.
+- **Zig code** — run `zigdoc` (this tool) for std APIs before editing `core/`
+  or the templates in `src/templates/`. Version-sensitive builtins
+  (`@fromBackingInt`, `@backingInt`) stay in the helpers at the top of
+  `core/doc.zig`. Never call into the host while holding `*File`/`*Decl`/`*Ast`
+  pointers: missing files are returned as a `need` list.
+- **Output is the product.** Changing a view means updating the goldens:
+  `ZIGDOC_UPDATE_GOLDEN=1 bun test`, then read the diff as an agent would.
+  Goldens are byte-compared only on the Zig in `test/golden/ZIG_VERSION`.
+- **Building this tool** — use the `argc` skill for schema, handler, stdout
+  and release conventions. `src/index.md` is the usage guide served by
+  `zigdoc @skill`; `skills/` holds the skills `init`/`skill.install` write into
+  user projects (embedded at build time).
+- **Checking** — `bun run check` is the whole gate (`@celados/harness`). Fix
+  findings; a deliberate exception is
+  `// oxlint-disable-next-line <rule> -- <reason>`, never a rule turned off.
+- **Releasing** — `.agents/skills/release/SKILL.md`: bump `package.json`
+  `version` on `main`; the workflow tags and publishes `dist/zigdoc`.
+- **A change is done when the user's local `zigdoc` runs it.** After the
+  release, if `command -v zigdoc` finds it, run
+  `hq tool.update "{ tools: ['zigdoc'] }"` and check the change with the
+  installed binary.
+- **Runtime is Bun** — prefer its native APIs; <https://bun.sh/llms.txt>.
