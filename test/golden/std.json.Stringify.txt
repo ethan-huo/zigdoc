@@ -1,0 +1,56 @@
+std.json.Stringify · zig $VERSION · $STD/json/Stringify.zig:1
+const Stringify = @import("json/Stringify.zig");  // std.json.Stringify
+
+Writes JSON ([RFC8259](https://tools.ietf.org/html/rfc8259)) formatted data
+to a stream.
+
+The sequence of method calls to write JSON content must follow this grammar:
+```
+ <once> = <value>
+ <value> =
+   | <object>
+   | <array>
+   | write
+   | print
+   | <writeRawStream>
+```
+… (6 more doc lines; full doc: add --full)
+
+fields:
+  writer: *Writer
+  options: Options = .{}
+  indent_level: usize = 0
+  next_punctuation: enum { the_beginning, none, comma, colon } = .the_beginning
+  nesting_stack: switch (safety_checks) { .checked_to_fixed_depth => |fixed_buffer_size| [(fixed_buffer_size + 7) >> 3]u8, .assumed_corr… = switch (safety_checks) { .checked_to_fixed_depth => @splat(0), .assumed_correct => {} }
+  raw_streaming_mode: if (build_mode_has_safety) enum { none, value, objectField } else void = if (build_mode_has_safety) .none else {}
+methods (12):
+  fn beginArray(self: *Stringify) Error!void
+  fn beginObject(self: *Stringify) Error!void
+  fn endArray(self: *Stringify) Error!void
+  fn endObject(self: *Stringify) Error!void
+  fn print(self: *Stringify, comptime fmt: []const u8, args: anytype) Error!void  // An alternative to calling `write` that formats a value with `std.fmt`.
+  fn beginWriteRaw(self: *Stringify) !void  // An alternative to calling `write` that allows you to write directly to the `.writer` field, e.g. with `.write…
+  fn endWriteRaw(self: *Stringify) void  // See `beginWriteRaw`.
+  fn objectField(self: *Stringify, key: []const u8) Error!void  // See `Stringify` for when to call this method.
+  fn objectFieldRaw(self: *Stringify, quoted_key: []const u8) Error!void
+  fn beginObjectFieldRaw(self: *Stringify) !void  // In the rare case that you need to write very long object field names, this is an alternative to `objectField`…
+  fn endObjectFieldRaw(self: *Stringify) void  // See `beginObjectFieldRaw`.
+  fn write(self: *Stringify, v: anytype) Error!void  // Renders the given Zig value as JSON.
+functions (4):
+  fn value(v: anytype, options: Options, writer: *Writer) Error!void  // Writes the given value to the `Writer` writer.
+  fn valueAlloc(gpa: Allocator, v: anytype, options: Options) error{OutOfMemory}![]u8  // Calls `value` and stores the result in dynamically allocated memory instead of taking a writer.
+  fn encodeJsonString(string: []const u8, options: Options, writer: *Writer) Error!void  // Write `string` to `writer` as a JSON encoded string.
+  fn encodeJsonStringChars(chars: []const u8, options: Options, writer: *Writer) Error!void  // Write `chars` to `writer` as JSON encoded string characters.
+types: Error, Options
+example (test valueAlloc):
+  test valueAlloc {
+      const allocator = std.testing.allocator;
+      const expected =
+          \\{"foo":"bar","answer":42,"my_friend":"sammy"}
+      ;
+      const actual = try valueAlloc(allocator, .{ .foo = "bar", .answer = 42, .my_friend = "sammy" }, .{});
+      defer allocator.free(actual);
+
+      try std.testing.expectEqualStrings(expected, actual);
+  }
+next: zigdoc show 'std.json.Stringify.(<member>, ...)' for full docs

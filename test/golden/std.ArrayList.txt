@@ -1,0 +1,93 @@
+std.ArrayList · zig $VERSION · $STD/array_list.zig:638
+fn ArrayList(comptime T: type) type { return array_list.Aligned(T, null); }  // std.ArrayList
+fn Aligned(comptime T: type, comptime alignment: ?mem.Alignment) type { return struct {...}; }  // std.array_list.Aligned
+
+A contiguous, growable list of items in memory. This is a wrapper around a
+slice of `T` values.
+
+The same allocator must be used throughout its entire lifetime. Initialize
+directly with `empty` or `initCapacity`, and deinitialize with `deinit` or
+`toOwnedSlice`.
+
+fields:
+  items: Slice  // Contents of the list.
+  capacity: usize  // How many T values this list can hold without allocating additional memory.
+  pointer_stability: debug.SafetyLock  // Used to detect memory safety violations.
+consts:
+  empty: Self  // An ArrayList containing no elements.
+init / deinit:
+  fn initCapacity(gpa: Allocator, num: usize) Allocator.Error!Self  // Initialize with capacity to hold exactly `num` elements.
+  fn initBuffer(buffer: Slice) Self  // Initialize with externally-managed memory.
+  fn deinit(self: *Self, gpa: Allocator) void  // Release all allocated memory.
+  fn fromOwnedSlice(slice: Slice) Self  // ArrayList takes ownership of the passed in slice.
+  fn fromOwnedSliceSentinel(comptime sentinel: T, slice: [:sentinel]T) Self
+  fn toOwnedSlice(self: *Self, gpa: Allocator) Allocator.Error!Slice  // The caller owns the returned memory.
+  fn toOwnedSliceSentinel(self: *Self, gpa: Allocator, comptime sentinel: T) Allocator.Error!SentinelSlice(sentinel)
+  fn toOwnedSliceAssert(self: *Self) Slice
+  fn toOwnedSliceSentinelAssert(self: *Self, comptime sentinel: T) SentinelSlice(sentinel)
+methods (60):
+  fn lockPointers(self: *Self) void  // Puts the unmanaged array list into a state where any method call that would cause an existing value pointer t…
+  fn unlockPointers(self: *Self) void  // Undoes one call to `lockPointers`.
+  fn toManaged(self: *Self, gpa: Allocator) AlignedManaged(T, alignment)  // Convert this list into an analogous memory-managed one.
+  fn clone(self: Self, gpa: Allocator) Allocator.Error!Self  // Creates a copy of this ArrayList.
+  fn insert(self: *Self, gpa: Allocator, index: usize, item: T) Allocator.Error!void  // Insert `item` at index `index`.
+  fn insertAssumeCapacity(self: *Self, index: usize, item: T) void
+  fn insertBounded(self: *Self, i: usize, item: T) error{OutOfMemory}!void
+  fn addManyAt(self: *Self, gpa: Allocator, index: usize, count: usize) Allocator.Error![]T  // Add `count` new elements at position `index`, which have `undefined` values.
+  fn addManyAtAssumeCapacity(self: *Self, index: usize, count: usize) []T
+  fn addManyAtBounded(self: *Self, index: usize, count: usize) error{OutOfMemory}![]T  // Add `count` new elements at position `index`, which have `undefined` values, returning a slice pointing to th…
+  fn insertSlice(self: *Self, gpa: Allocator, index: usize, items: []const T) Allocator.Error!void  // Insert slice `items` at index `index` by moving `list[index .. list.len]` to make room.
+  fn insertSliceAssumeCapacity(self: *Self, index: usize, items: []const T) void
+  fn insertSliceBounded(self: *Self, index: usize, items: []const T) error{OutOfMemory}!void
+  fn replaceRange(self: *Self, gpa: Allocator, start: usize, len: usize, new_items: []const T) Allocator.Error!void  // Grows or shrinks the list as necessary.
+  fn replaceRangeAssumeCapacity(self: *Self, start: usize, len: usize, new_items: []const T) void
+  fn replaceRangeBounded(self: *Self, start: usize, len: usize, new_items: []const T) error{OutOfMemory}!void  // Invalidates pointers to elements at and above index `start + len` when `len` and `new_items.len` are unequal.
+  fn append(self: *Self, gpa: Allocator, item: T) Allocator.Error!void  // Extend the list by 1 element.
+  fn appendAssumeCapacity(self: *Self, item: T) void
+  fn appendBounded(self: *Self, item: T) error{OutOfMemory}!void
+  fn orderedRemove(self: *Self, i: usize) T  // Remove the element at index `i` from the list and return its value.
+  fn orderedRemoveMany(self: *Self, sorted_indexes: []const usize) void  // Remove the elements indexed by `sorted_indexes`.
+  fn swapRemove(self: *Self, i: usize) T  // Removes the element at the specified index and returns it.
+  fn appendSlice(self: *Self, gpa: Allocator, items: []const T) Allocator.Error!void  // Append the slice of items to the list.
+  fn appendSliceAssumeCapacity(self: *Self, items: []const T) void
+  fn appendSliceBounded(self: *Self, items: []const T) error{OutOfMemory}!void
+  fn appendUnalignedSlice(self: *Self, gpa: Allocator, items: []align(1) const T) Allocator.Error!void
+  fn appendUnalignedSliceAssumeCapacity(self: *Self, items: []align(1) const T) void  // Append an unaligned slice of items to the list.
+  fn appendUnalignedSliceBounded(self: *Self, items: []align(1) const T) error{OutOfMemory}!void
+  fn print(self: *Self, gpa: Allocator, comptime fmt: []const u8, args: anytype) error{OutOfMemory}!void  // Prints a formatted string into this list.
+  fn printAssumeCapacity(self: *Self, comptime fmt: []const u8, args: anytype) void
+  fn printBounded(self: *Self, comptime fmt: []const u8, args: anytype) error{OutOfMemory}!void
+  fn appendNTimes(self: *Self, gpa: Allocator, value: T, n: usize) Allocator.Error!void  // Append a value to the list `n` times.
+  fn appendNTimesAssumeCapacity(self: *Self, value: T, n: usize) void
+  fn appendNTimesBounded(self: *Self, value: T, n: usize) error{OutOfMemory}!void
+  fn resize(self: *Self, gpa: Allocator, new_len: usize) Allocator.Error!void  // Adjust the list length to `new_len`.
+  fn shrinkAndFree(self: *Self, gpa: Allocator, new_len: usize) void  // Reduce allocated capacity to `new_len`.
+  fn shrinkAndFreePrecise(self: *Self, gpa: Allocator, new_len: usize) Allocator.Error!void
+  fn shrinkToLen(self: *Self, gpa: Allocator) Allocator.Error!void  // Shrinks capacity to match length.
+  fn shrinkToLenSentinel(self: *Self, gpa: Allocator) Allocator.Error!void  // Shrinks or expands capacity to match length + 1.
+  fn shrinkRetainingCapacity(self: *Self, new_len: usize) void  // Reduce length to `new_len`.
+  fn clearRetainingCapacity(self: *Self) void  // Reduce length to 0.
+  fn clearAndFree(self: *Self, gpa: Allocator) void  // Invalidates all element pointers.
+  fn ensureTotalCapacity(self: *Self, gpa: Allocator, new_capacity: usize) Allocator.Error!void  // Modify the array so that it can hold at least `new_capacity` items.
+  fn ensureTotalCapacityPrecise(self: *Self, gpa: Allocator, new_capacity: usize) Allocator.Error!void  // If the current capacity is less than `new_capacity`, this function will modify the array so that it can hold…
+  fn ensureUnusedCapacity(self: *Self, gpa: Allocator, additional_count: usize) Allocator.Error!void  // Modify the array so that it can hold at least `additional_count` **more** items.
+  fn expandToCapacity(self: *Self) void  // Increases the array's length to match the full capacity that is already allocated.
+  fn addOne(self: *Self, gpa: Allocator) Allocator.Error!*T  // Increase length by 1, returning pointer to the new item.
+  fn addOneAssumeCapacity(self: *Self) *T
+  fn addOneBounded(self: *Self) error{OutOfMemory}!*T
+  fn addManyAsArray(self: *Self, gpa: Allocator, comptime n: usize) Allocator.Error!*[n]T  // Resize the array, adding `n` new elements, which have `undefined` values.
+  fn addManyAsArrayAssumeCapacity(self: *Self, comptime n: usize) *[n]T
+  fn addManyAsArrayBounded(self: *Self, comptime n: usize) error{OutOfMemory}!*[n]T
+  fn addManyAsSlice(self: *Self, gpa: Allocator, n: usize) Allocator.Error![]T
+  fn addManyAsSliceAssumeCapacity(self: *Self, n: usize) []T  // Resizes the array, adding `n` new elements, which have `undefined` values, returning a slice pointing to the…
+  fn addManyAsSliceBounded(self: *Self, n: usize) error{OutOfMemory}![]T
+  fn pop(self: *Self) ?T  // Remove and return the last element from the list.
+  fn allocatedSlice(self: Self) Slice  // Returns a slice of all the items plus the extra capacity, whose memory contents are `undefined`.
+  fn unusedCapacitySlice(self: Self) []T  // Returns a slice of only the extra capacity after items.
+  fn last(self: Self) ?T  // Returns the last element from the list, or `null` if the list is empty.
+  fn lastPtr(self: Self) ?*T  // Returns a pointer to the last element from the list, or `null` if the list is empty.
+functions (1):
+  fn growCapacity(minimum: usize) usize  // Called when memory growth is necessary.
+types: Slice, SentinelSlice(s)
+deprecated: getLast, getLastOrNull
+next: zigdoc show 'std.ArrayList.(<member>, ...)' for full docs

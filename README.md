@@ -1,80 +1,75 @@
 # zigdoc
 
-A command-line tool to view documentation for Zig standard library symbols.
+Docs for the Zig standard library and your build.zig dependencies, for coding
+agents and humans. zigdoc reads the sources of the `zig` on your PATH, so what
+it shows is what your compiler will accept.
 
-## Installation
+```text
+$ zigdoc show std.ArrayList
+std.ArrayList · zig 0.17.1 · /opt/homebrew/Cellar/zig/0.17.1/lib/zig/std/array_list.zig:638
+fn ArrayList(comptime T: type) type { return array_list.Aligned(T, null); }  // std.ArrayList
+fn Aligned(comptime T: type, comptime alignment: ?mem.Alignment) type { return struct {...}; }  // std.array_list.Aligned
+
+A contiguous, growable list of items in memory. ...
+
+fields:
+  items: Slice  // Contents of the list.
+  capacity: usize  // How many T values this list can hold without allocating additional memory.
+consts:
+  empty: Self  // An ArrayList containing no elements.
+init / deinit:
+  fn initCapacity(gpa: Allocator, num: usize) Allocator.Error!Self  // Initialize with capacity to hold exactly `num` elements.
+  fn deinit(self: *Self, gpa: Allocator) void  // Release all allocated memory.
+methods (60):
+  fn append(self: *Self, gpa: Allocator, item: T) Allocator.Error!void  // Extend the list by 1 element.
+  ...
+
+$ zigdoc show std.fs.File.stdout
+not found: std.fs.File.stdout · zig 0.17.1
+resolved up to: std.fs (/opt/homebrew/Cellar/zig/0.17.1/lib/zig/std/fs.zig) — no member `File`
+same name elsewhere:
+  std.Io.File.stdout  fn stdout() File
+```
+
+## Install
+
+Requires [Bun](https://bun.sh) and Zig 0.17 or newer on PATH.
 
 ```bash
-zig build install -Doptimize=ReleaseFast --prefix $HOME/.local
+curl -fsSL https://raw.githubusercontent.com/ethan-huo/zigdoc/main/install.sh | bash
 ```
 
 ## Usage
 
-```
-Usage: zigdoc [options] <symbol>
-
-Show documentation for Zig standard library symbols and imported modules.
-
-zigdoc can access any module imported in your build.zig file, making it easy
-to view documentation for third-party dependencies alongside the standard library.
-
-Examples:
-  zigdoc std.ArrayList
-  zigdoc std.mem.Allocator
-  zigdoc std.http.Server
-  zigdoc 'std.multi_array_list.MultiArrayList.(insertBounded, appendAssumeCapacity, Slice.(get, set))'
-  zigdoc vaxis.Window
-  zigdoc zeit.timezone.Posix
-
-Options:
-  -h, --help        Show this help message
-  --dump-imports    Dump module imports from build.zig as JSON
-
-Commands:
-  init              Initialize a new Zig project with AGENTS.md and skills
-  skill install     Install skills into .agents/skills
+```bash
+zigdoc show std.ArrayList                                  # a type: fields, consts, init/deinit, methods
+zigdoc show std.ArrayList.append                           # a member: signature, full doc, doctest
+zigdoc show 'std.ArrayList.(append, toOwnedSlice, items)'  # several members at once
+zigdoc search json stringify                               # find a name you don't know the path of
+zigdoc show vaxis.Window                                   # inside a build.zig project: any imported module
+zigdoc modules                                             # which module names a query can start with
+zigdoc init                                                # scaffold a Zig project with AGENTS.md and skills
+zigdoc skill.install                                       # only the skills, into .agents/skills
 ```
 
-## Project Initialization
+`zigdoc @skill` prints the agent guide; `zigdoc @schema` the command contract.
 
-`zigdoc init` scaffolds a minimal Zig project with `AGENTS.md`,
-installs skills to `.agents/skills`, and creates `build.zig`
-plus `build.zig.zon`.
+## How it works
 
-Skill installation downloads the latest zigdoc repository archive, so
-`curl`, `unzip`, and network access are required.
+zigdoc is a Bun script. On first use with a Zig version it compiles two small
+WebAssembly cores with your zig: one wraps the official Autodoc walker
+(`lib/zig/docs/wasm/Walk.zig`) to resolve symbols, the other reads the build
+graph `zig build --print-configuration-path` writes. Both are cached under
+`~/.cache/zigdoc/<zig version>/`. Source files are fed to the doc core on
+demand, so a lookup parses a handful of files instead of all of std. See
+[docs/design.md](docs/design.md).
+
+## Development
 
 ```bash
-mkdir my-project && cd my-project
-zigdoc init
+bun install
+bun src/main.ts show std.ArrayList
+bun run check                       # format, lint, typecheck, dead code, tests
+ZIGDOC_UPDATE_GOLDEN=1 bun test     # re-record golden output after a view change
+bun run build                       # dist/zigdoc
 ```
-
-## Skill Installation
-
-`zigdoc skill install` installs the repository skills into `.agents/skills`
-without creating or changing `build.zig`, `build.zig.zon`, or source files.
-
-```bash
-zigdoc skill install
-```
-
-## Examples
-
-```bash
-# Standard library symbols
-zigdoc std.ArrayList
-zigdoc std.mem.Allocator
-zigdoc std.http.Server
-
-# Imported modules from build.zig
-zigdoc zeit.timezone.Posix
-```
-
-## Features
-
-- View documentation for any public symbol in the Zig standard library
-- Access documentation for imported modules from your build.zig
-- Query multiple related symbols with grouped syntax like `std.Type.(a, b, Nested.(c, d))`
-- Shows symbol location, category, and signature
-- Displays doc comments, members, and member signatures/docs for type queries
-- Follows aliases to implementation

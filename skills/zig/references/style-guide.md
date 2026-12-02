@@ -6,37 +6,41 @@ Official coding conventions from the Zig language reference. These are implement
 
 ### Summary Table
 
-| Element | Convention | Example |
-|---------|-----------|---------|
-| Types | `TitleCase` | `XmlParser`, `HashMap` |
-| Namespace structs (0 fields) | `snake_case` | `std.json`, `std.mem` |
-| Functions | `camelCase` | `readU32Be`, `parseJson` |
-| Functions returning `type` | `TitleCase` | `ArrayList`, `HashMap` |
-| Variables/constants | `snake_case` | `const_name`, `global_var` |
-| File names (types) | `TitleCase.zig` | `ArrayList.zig` |
-| File names (namespaces) | `snake_case.zig` | `mem.zig`, `json.zig` |
-| Directories | `snake_case` | `std/`, `hash_map/` |
+| Element                      | Convention       | Example                    |
+| ---------------------------- | ---------------- | -------------------------- |
+| Types                        | `TitleCase`      | `XmlParser`, `HashMap`     |
+| Namespace structs (0 fields) | `snake_case`     | `std.json`, `std.mem`      |
+| Functions                    | `camelCase`      | `readU32Be`, `parseJson`   |
+| Functions returning `type`   | `TitleCase`      | `ArrayList`, `HashMap`     |
+| Variables/constants          | `snake_case`     | `const_name`, `global_var` |
+| File names (types)           | `TitleCase.zig`  | `ArrayList.zig`            |
+| File names (namespaces)      | `snake_case.zig` | `mem.zig`, `json.zig`      |
+| Directories                  | `snake_case`     | `std/`, `hash_map/`        |
 
 ### Rules in Detail
 
 **Types use `TitleCase`:**
+
 ```zig
 const StructName = struct { field: i32 };
 const TypeName = @import("dir_name/TypeName.zig");
 ```
 
 **Exception: Namespace structs (0 fields) use `snake_case`:**
+
 ```zig
 const namespace_name = @import("dir_name/file_name.zig");
 ```
 
 **Functions use `camelCase`:**
+
 ```zig
 fn functionName(param_name: TypeName) void { }
 fn readU32Be() u32 { }  // Acronyms treated as words
 ```
 
 **Functions returning `type` use `TitleCase`:**
+
 ```zig
 fn ListTemplateFunction(comptime ChildType: type, comptime fixed_size: usize) type {
     return List(ChildType, fixed_size);
@@ -51,6 +55,7 @@ fn ShortList(comptime T: type, comptime n: usize) type {
 ```
 
 **Variables and constants use `snake_case`:**
+
 ```zig
 var global_var: i32 = undefined;
 const const_name = 42;
@@ -80,6 +85,7 @@ const api_url = "...";
 ### Established Conventions
 
 Follow established conventions when they exist (e.g., `ENOENT` from POSIX):
+
 ```zig
 const ENOENT = error.FileNotFound;
 ```
@@ -89,6 +95,7 @@ const ENOENT = error.FileNotFound;
 ### Words to Avoid in Type Names
 
 Don't use these words—they apply to everything and communicate nothing:
+
 - `Value`
 - `Data`
 - `Context`
@@ -124,6 +131,7 @@ pub const json = struct {
 ```
 
 The same applies to files (which are implicit structs):
+
 ```zig
 // In json.zig:
 // BAD
@@ -154,6 +162,7 @@ const Config = struct {
 ```
 
 **Line wrapping:**
+
 ```zig
 // When arguments don't fit, wrap and align
 fn processRequest(
@@ -169,8 +178,8 @@ fn processRequest(
 
 - **Omit redundant information** that's already clear from the name
 - **Duplicate information** across similar functions (helps IDEs)
-- Use **"assume"** for invariants that cause *unchecked* illegal behavior when violated
-- Use **"assert"** for invariants that cause *safety-checked* illegal behavior when violated
+- Use **"assume"** for invariants that cause _unchecked_ illegal behavior when violated
+- Use **"assert"** for invariants that cause _safety-checked_ illegal behavior when violated
 
 ```zig
 /// Reads a little-endian u32 from the buffer.

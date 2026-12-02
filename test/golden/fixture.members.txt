@@ -1,0 +1,17 @@
+dep_pkg.Stack.pop · zig $VERSION · $REPO/test/fixtures/dep_pkg/src/sub.zig:31
+fn pop(self: *Self) ?T
+  // in sub.Stack
+
+Remove and return the top element, or null when empty.
+
+sub.Answer · zig $VERSION · $REPO/test/fixtures/dep_pkg/src/sub.zig:6
+const Answer = struct { ... }
+
+Answer struct
+
+fields:
+  value: u32 = 42  // The value
+
+dep_pkg.strings.isEmpty · zig $VERSION · $REPO/test/fixtures/dep_pkg/src/util/strings.zig:2
+fn isEmpty(s: []const u8) bool
+  // in dep_pkg.util.strings
