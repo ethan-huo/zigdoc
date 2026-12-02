@@ -44,7 +44,7 @@ test('init scaffolds a project that builds, tests and passes zig fmt', async () 
 	} finally {
 		rmSync(dir, { recursive: true, force: true })
 	}
-}, 120_000)
+}, 300_000)
 
 test('skill.install writes the bundled skills', async () => {
 	const dir = mkdtempSync(join(tmpdir(), 'zigdoc-skills-'))

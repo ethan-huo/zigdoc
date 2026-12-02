@@ -11,9 +11,9 @@
 		"schema": "bun run src/main.ts @schema",
 		"fmt": "vp fmt",
 		"typecheck": "harness typecheck",
-		"test": "bun test --parallel",
+		"test": "bun test/warm.ts && bun test --parallel",
 		"test:changed": "bun test --changed",
-		"check": "vp check && harness typecheck && fallow dead-code && bun test --parallel",
+		"check": "vp check && harness typecheck && fallow dead-code && bun run test",
 		"build": "bun build src/main.ts --outfile=dist/zigdoc --target=bun --minify --metafile-md=dist/metafile.md && chmod +x dist/zigdoc",
 		"prepare": "vp config"
 	},
