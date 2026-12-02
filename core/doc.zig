@@ -828,7 +828,9 @@ const Run = struct {
                 if (isContainerNode(ast, init_node)) {
                     var buf: [2]Ast.Node.Index = undefined;
                     const cd = ast.fullContainerDecl(&buf, init_node).?;
-                    const kw_end = if (cd.ast.arg.unwrap()) |a| ast.lastToken(a) + 1 else cd.ast.main_token;
+                    // Everything before `{`: `extern struct`, `union(enum)`, `enum(u8)`.
+                    var kw_end = cd.ast.main_token;
+                    while (ast.tokenTag(kw_end + 1) != .l_brace) kw_end += 1;
                     const kw = try r.tokensText(ast, ast.firstToken(init_node), kw_end, 0);
                     return std.fmt.allocPrint(r.arena, "{s} = {s} {{ ... }}", .{ head, kw });
                 }
