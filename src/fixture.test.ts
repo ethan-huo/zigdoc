@@ -40,6 +40,22 @@ describe('build.zig modules', () => {
 		expectGolden('fixture.members', r.stdout)
 	})
 
+	// In the fixture rather than std: std deletes its deprecated aliases
+	// between releases, which would turn the nightly master run red.
+	test('deprecated alias says so and still shows the target', async () => {
+		const r = await zigdoc(['show', 'dep_pkg.OldStack'], APP)
+		expect(r.exitCode, r.stderr).toBe(0)
+		expect(r.stdout).toContain('const OldStack = sub.Stack;')
+		expect(r.stdout).toContain('Deprecated; use `Stack`.')
+		expect(r.stdout).toContain('  items: []T = &.{}')
+	})
+
+	test('a type view folds deprecated members into one line', async () => {
+		const r = await zigdoc(['show', 'dep_pkg'], APP)
+		expect(r.exitCode, r.stderr).toBe(0)
+		expect(r.stdout).toContain('deprecated: OldStack → Stack')
+	})
+
 	test('missing member lists what the module has', async () => {
 		const r = await zigdoc(['show', 'dep_pkg.Stak'], APP)
 		expect(r.exitCode).toBe(1)

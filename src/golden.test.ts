@@ -87,14 +87,6 @@ describe('std views', () => {
 		expectGolden('std.json.Stringify', r.stdout)
 	})
 
-	test('deprecated alias says so and still shows the target', async () => {
-		const r = await zigdoc(['show', 'std.ArrayListUnmanaged'])
-		expect(r.exitCode, r.stderr).toBe(0)
-		expect(r.stdout).toContain('const ArrayListUnmanaged = ArrayList;')
-		expect(r.stdout).toContain('Deprecated; use `ArrayList`.')
-		expect(r.stdout).toContain('  items: Slice')
-	})
-
 	test('search by name', async () => {
 		const r = await zigdoc(['search', 'stdout'])
 		expect(r.exitCode, r.stderr).toBe(0)
