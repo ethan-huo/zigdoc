@@ -12,25 +12,25 @@ Use `zigdoc std.heap` and `zigdoc std.mem.Allocator` for API details. This refer
 | `std.heap.page_allocator` | Backing for other allocators | Yes |
 | `std.heap.c_allocator` | Linking libc, interop | Yes |
 | `std.heap.raw_c_allocator` | Libc arena backing (no alignment overhead) | Yes |
-| `std.heap.DebugAllocator` | Debug builds, leak/corruption detection | Configurable |
-| `std.heap.smp_allocator` | ReleaseFast production multithreaded | Yes |
+| `std.heap.SafeAllocator` | Debug builds, leak/corruption/UAF detection (replaces deprecated `DebugAllocator` in 0.17) | Yes |
+| `std.heap.smp_allocator` | Fast production (`.fast`) multithreaded | Yes |
 | `std.heap.MemoryPool(T)` | High-frequency same-type alloc/free | No |
-| `std.heap.StackFallbackAllocator` | Stack buffer with heap fallback | Depends |
+| `std.heap.BufferFirstAllocator` | Caller-provided buffer with heap fallback (replaces removed `StackFallbackAllocator` in 0.17) | Depends |
 | `std.heap.wasm_allocator` | WebAssembly targets | Yes |
 
-**Removed in 0.16:** `ThreadSafeAllocator` — ArenaAllocator is now thread-safe by default.
+**Removed:** `ThreadSafeAllocator` (0.16 — `ArenaAllocator` is thread-safe by default), `StackFallbackAllocator` / `stackFallback` (0.17 — use `BufferFirstAllocator`), `memory_pool.AlignedManaged` / `ExtraManaged` (0.17 — use `Aligned` / `Extra`). `DebugAllocator` / `Check` deprecated in 0.17 in favor of `SafeAllocator`.
 
 ## Decision Flow
 
 1. **Library code?** Accept `Allocator` parameter — let caller decide
 2. **Unit test?** `std.testing.allocator` (has leak detection)
 3. **Size known at comptime?** `FixedBufferAllocator` with stack buffer
-4. **Stack with heap fallback?** `stackFallback(N, backing_allocator)`
+4. **Stack with heap fallback?** `var buf: [N]u8 = undefined; var bfa: std.heap.BufferFirstAllocator = .init(&buf, backing_allocator);`
 5. **CLI app / one-shot?** `ArenaAllocator` wrapping `page_allocator`
 6. **Request loop (web/game)?** `ArenaAllocator`, reset per iteration
 7. **Many same-type objects?** `MemoryPool(T)`
-8. **Debug build?** `DebugAllocator`
-9. **ReleaseFast production?** `smp_allocator`
+8. **Debug build?** `SafeAllocator` (or `init.gpa` from Juicy Main)
+9. **Fast production (`.fast`)?** `smp_allocator`
 10. **Linking libc?** `c_allocator` or `raw_c_allocator` (as arena backing)
 
 ## Naming Conventions
@@ -90,8 +90,8 @@ fn handleRequest(
 var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
 defer arena.deinit();
 
-// Debug wrapper: DebugAllocator → ArenaAllocator
-var gpa: std.heap.DebugAllocator(.{}) = .init;
+// Debug wrapper: SafeAllocator → ArenaAllocator
+var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
 defer _ = gpa.deinit();
 var arena = std.heap.ArenaAllocator.init(gpa.allocator());
 

@@ -25,7 +25,7 @@ The Zig build system models projects as directed acyclic graphs (DAG) of build s
 
 ## Quick Start
 
-### Minimal build.zig (0.15.x)
+### Minimal build.zig (0.17.x)
 ```zig
 const std = @import("std");
 
@@ -46,14 +46,14 @@ pub fn build(b: *std.Build) void {
 
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.step.dependOn(b.getInstallStep());
-    if (b.args) |args| run_cmd.addArgs(args);
+    run_cmd.addPassthruArgs(); // Replaces removed `if (b.args)` in 0.17
 
     const run_step = b.step("run", "Run the application");
     run_step.dependOn(&run_cmd.step);
 }
 ```
 
-**CRITICAL (0.15.x):** `root_source_file` field in `addExecutable`/`addLibrary`/`addTest` is REMOVED. Use `root_module` with `b.createModule()`.
+**CRITICAL:** `root_source_file` on `addExecutable`/`addLibrary`/`addTest` is REMOVED (use `root_module = b.createModule(...)`), and `b.args` is REMOVED in 0.17 (use `run_cmd.addPassthruArgs()`).
 
 ## Core Concepts
 
@@ -103,7 +103,7 @@ const target = b.standardTargetOptions(.{
 });
 
 const optimize = b.standardOptimizeOption(.{
-    .preferred_optimize_mode = .ReleaseFast,  // Default for --release
+    .preferred_optimize_mode = .fast,  // Default for --release (0.17: .debug/.safe/.fast/.small)
 });
 ```
 
@@ -126,7 +126,7 @@ const wasm_module = b.addExecutable(.{
     .root_module = b.createModule(.{
         .root_source_file = b.path("src/wasm.zig"),
         .target = wasm_target,
-        .optimize = .ReleaseSmall,
+        .optimize = .small,
     }),
 });
 ```
@@ -141,7 +141,7 @@ const codegen_tool = b.addExecutable(.{
     .root_module = b.createModule(.{
         .root_source_file = b.path("tools/codegen.zig"),
         .target = b.graph.host,  // Always builds for the machine running the build
-        .optimize = .ReleaseFast,
+        .optimize = .fast,
     }),
 });
 
@@ -264,6 +264,10 @@ exe.root_module.addAnonymousImport("generated", .{
 const options = b.addOptions();
 options.addOption(bool, "enable_feature", enable_feature);
 options.addOption([]const u8, "version", "1.0.0");
+// Path options in 0.17 require explicit file/directory/untracked choice:
+options.addOptionPath("config_file", b.path("config.zon"));
+options.addOptionPathDirectory("assets_dir", b.path("assets"));
+options.addOptionPathUntracked("raw_path", b.path("tmp"));
 
 exe.root_module.addOptions("config", options);
 
@@ -387,12 +391,12 @@ const gen_tool = b.addExecutable(.{
 
 const run_gen = b.addRunArtifact(gen_tool);
 
-// Directory input with prefix (--shader-dir=/path/to/shaders)
-run_gen.addPrefixedDirectoryArg("--shader-dir=", b.path("data/shaders"));
+// Directory input with prefix (--shader-dir=/path/to/shaders) — *Arg2 in 0.17+
+run_gen.addDirectoryArg2(b.path("data/shaders"), .{ .prefix = "--shader-dir=" });
 
 // Output file with prefix (--out=/path/to/output.h)
 // Returns LazyPath to the generated file
-const generated_header = run_gen.addPrefixedOutputFileArg("--out=", "shaders.h");
+const generated_header = run_gen.addOutputFileArg2("shaders.h", .{ .prefix = "--out=" });
 
 // The step now has data dependencies: if shaders change, it re-runs
 ```
@@ -440,7 +444,7 @@ const zlib = b.dependency("zlib", .{
 exe.root_module.addImport("zlib", zlib.module("zlib"));
 
 // Get artifact from dependency
-exe.linkLibrary(zlib.artifact("z"));
+exe.root_module.linkLibrary(zlib.artifact("z"));
 
 // Get path from dependency
 const include_path = zlib.path("include");
@@ -448,7 +452,7 @@ exe.root_module.addIncludePath(include_path);
 ```
 
 ### Lazy Dependencies
-Lazy dependencies are only fetched when actually used, avoiding unnecessary downloads for platform-specific or optional dependencies.
+Lazy dependencies are only fetched when actually used, avoiding unnecessary downloads for platform-specific or optional dependencies. In 0.17+, `b.dependencyLazy` returns `error{LazyDependencyNeeded}!*Dependency` so `build()` can return `error.LazyDependencyNeeded!void` and use `try` directly (or use `b.lazyDependency` returning `?*Dependency`).
 
 **In build.zig.zon:**
 ```zig
@@ -457,7 +461,7 @@ Lazy dependencies are only fetched when actually used, avoiding unnecessary down
     .@"dawn-windows-x64" = .{
         .url = "https://github.com/example/dawn/releases/download/v1.0/dawn-windows-x64.tar.gz",
         .hash = "1220abc...",
-        .lazy = true,  // Only fetched when lazyDependency() is called
+        .lazy = true,  // Only fetched when lazyDependency()/dependencyLazy() is called
     },
     .@"dawn-linux-x64" = .{
         .url = "https://github.com/example/dawn/releases/download/v1.0/dawn-linux-x64.tar.gz",
@@ -469,7 +473,8 @@ Lazy dependencies are only fetched when actually used, avoiding unnecessary down
 
 **In build.zig:**
 ```zig
-// lazyDependency returns ?*Dependency (null if not yet fetched)
+// Option A (0.17): build() returns !void and uses try b.dependencyLazy(...)
+// Option B: lazyDependency returns ?*Dependency (null if not yet fetched)
 const dawn_dep = switch (target.result.os.tag) {
     .windows => b.lazyDependency("dawn-windows-x64", .{}),
     .linux => b.lazyDependency("dawn-linux-x64", .{}),
@@ -478,8 +483,8 @@ const dawn_dep = switch (target.result.os.tag) {
 
 if (dawn_dep) |dep| {
     // Dependency is available, use normally
-    exe.addLibraryPath(dep.path("lib"));
-    exe.linkSystemLibrary("dawn");
+    exe.root_module.addLibraryPath(dep.path("lib"));
+    exe.root_module.linkSystemLibrary("dawn", .{});
 }
 ```
 
@@ -501,10 +506,8 @@ const dep = b.dependency("configurable_lib", .{
 ```zig
 const run_cmd = b.addRunArtifact(exe);
 
-// Pass command line arguments
-if (b.args) |args| {
-    run_cmd.addArgs(args);
-}
+// Pass user CLI arguments after `--` (b.args was removed in 0.17)
+run_cmd.addPassthruArgs();
 
 // Fixed arguments
 run_cmd.addArgs(&.{ "--config", "debug.json" });
@@ -520,7 +523,7 @@ const run_step = b.step("run", "Run the application");
 run_step.dependOn(&run_cmd.step);
 ```
 
-### Run System Command
+### Run System Command & Finding Host Tools
 ```zig
 const cmd = b.addSystemCommand(&.{ "git", "describe", "--tags" });
 
@@ -529,7 +532,15 @@ const version = cmd.captureStdOut();
 
 // Use output as file
 const version_file = b.addInstallFile(version, "version.txt");
+
+// 0.17 Configure Cache Purity: prefer findProgramLazy over findProgram!
+// findProgram poisons the configuration cache; findProgramLazy returns LazyPath at make time.
+const py = b.findProgramLazy(.{ .names = &.{ "python3", "python" } });
+const script_run = std.Build.Step.Run.create(b, "run python");
+script_run.addFileArg2(py, .{});
 ```
+
+**Configure cache dependencies:** If `build.zig` reads files/dirs at configure time, avoid accidental cache poisoning by calling `b.dependOnFileContents(lp)`, `b.dependOnFileMetadata(lp)`, `b.dependOnDirectoryContents(lp)`, or `b.dependOnDirectoryMetadata(lp)`.
 
 ### Run Project Tool
 ```zig
@@ -539,7 +550,7 @@ const tool = b.addExecutable(.{
     .root_module = b.createModule(.{
         .root_source_file = b.path("tools/codegen.zig"),
         .target = b.graph.host,  // Build for host
-        .optimize = .ReleaseFast,
+        .optimize = .fast,
     }),
 });
 
@@ -688,7 +699,7 @@ const config_h = b.addConfigHeader(.{
     .VERSION_STRING = "1.0.0",
 });
 
-exe.addConfigHeader(config_h);
+exe.root_module.addConfigHeader(config_h);
 ```
 
 ### Code Generation with Zig Tool
@@ -712,9 +723,7 @@ exe.root_module.addAnonymousImport("schema", .{
 
 ## C/C++ Integration
 
-> **Note:** Compile-level methods like `exe.addCSourceFiles()`, `exe.linkSystemLibrary()`,
-> `exe.addIncludePath()`, `exe.linkLibC()` are **deprecated** (to be removed after 0.15.0).
-> Use `exe.root_module.*` equivalents shown below.
+> **Note:** Compile-level methods (`exe.addCSourceFiles()`, `exe.linkSystemLibrary()`, `exe.addIncludePath()`, `exe.linkLibC()`, `exe.linkLibrary()`, `exe.addLibraryPath()`, `exe.addObjectFile()`, `exe.addConfigHeader()`) are **removed** — configure everything on `Module` (`exe.root_module.*` or `b.createModule(.{ ... })`). For C header translation in 0.17+, `b.addTranslateC` is deprecated in favor of `@import("translate_c").Translator` (external ZSF `translate-c` package).
 
 ### Adding C Sources
 ```zig
@@ -745,11 +754,11 @@ exe.root_module.linkSystemLibrary("pthread", .{});
 exe.root_module.linkSystemLibrary("ssl", .{});
 
 // Static library file
-exe.addObjectFile(b.path("lib/libfoo.a"));
+exe.root_module.addObjectFile(b.path("lib/libfoo.a"));
 
 // Library search path
-exe.addLibraryPath(b.path("lib"));
-exe.addRPath(b.path("lib"));
+exe.root_module.addLibraryPath(b.path("lib"));
+exe.root_module.addRPath(b.path("lib"));
 
 // Link libc (set via createModule options or directly)
 exe.root_module.link_libc = true;
@@ -795,7 +804,7 @@ This approach:
 
 ## LazyPath
 
-LazyPath represents paths that may not exist until build time.
+LazyPath represents paths that may not exist until build time. Formats directly with `{f}` (`getDisplayName` and `LazyPath.basename` removed in 0.17). Use `b.root` (replaces `b.build_root` in 0.17) for the build root `Path`.
 
 ### Types of LazyPath
 ```zig
@@ -818,7 +827,7 @@ const cwd_path: std.Build.LazyPath = .{ .cwd_relative = "/absolute/path" };
 exe.root_module.root_source_file = b.path("src/main.zig");
 
 // As include path
-exe.addIncludePath(dep.path("include"));
+exe.root_module.addIncludePath(dep.path("include"));
 
 // Install
 b.installFile(generated_file, "share/output.txt");
@@ -992,12 +1001,18 @@ zig build test
 zig build --list-steps
 
 # Build with options
-zig build -Dtarget=x86_64-linux -Doptimize=ReleaseFast
+zig build -Dtarget=x86_64-linux -Doptimize=fast
 
 # Release build
 zig build --release=fast
 zig build --release=safe
 zig build --release=small
+
+# 0.17 Configure/Maker & Cache inspection
+zig build --print-configuration
+zig build --cache-poison=disallowed
+zig build --listen=-    # Build Server Protocol
+zig cache-cat <file>    # Inspect binary cache entry
 
 # Verbose output
 zig build --verbose
@@ -1062,7 +1077,7 @@ for (targets) |t| {
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/main.zig"),
             .target = resolved,
-            .optimize = .ReleaseFast,
+            .optimize = .fast,
         }),
     });
     b.installArtifact(exe);
@@ -1098,7 +1113,7 @@ for (examples) |name| {
 const fmt_step = b.step("fmt", "Check formatting");
 
 const fmt = b.addFmt(.{
-    .paths = &.{ "src/", "build.zig" },
+    .paths = b.pathList(&.{ "src/", "build.zig" }), // b.pathList required in 0.17
     .check = true,
 });
 
@@ -1112,7 +1127,7 @@ const clean_step = b.step("clean", "Clean build artifacts");
 clean_step.dependOn(&b.addRemoveDirTree(b.path("zig-out")).step);
 
 // Note: zig-cache deletion may fail on Windows while build is running
-if (@import("builtin").os.tag != .windows) {
+if (@import("builtin").target.os.tag != .windows) {
     clean_step.dependOn(&b.addRemoveDirTree(b.path(".zig-cache")).step);
 }
 ```

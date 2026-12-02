@@ -1,6 +1,6 @@
 # Memory Management Patterns
 
-Comprehensive reference for Zig memory management, distilled from core team guidance, community experts, and battle-tested patterns. Targets Zig 0.16+.
+Comprehensive reference for Zig memory management, distilled from core team guidance, community experts, and battle-tested patterns. Targets Zig 0.17+.
 
 ## Table of Contents
 
@@ -40,10 +40,11 @@ Zig's core memory principle: **no hidden allocations, no hidden control flow**.
 |-----------|----------|----------|
 | `std.heap.page_allocator` | Backing allocator, large blocks | Slow, wastes memory (page-granularity) |
 | `std.heap.ArenaAllocator` | Short-lived bulk allocations (per-request, per-algorithm) | Fast alloc, no individual free, bulk deinit; **thread-safe and lock-free in 0.16+** |
-| `std.heap.DebugAllocator` (was `GeneralPurposeAllocator`; GPA alias still compiles) | Development/testing | Detects double-free, UAF, leaks; slow |
+| `std.heap.SafeAllocator` (replaces deprecated `DebugAllocator` in 0.17) | Development/testing | Thread-safe; no immediate reuse; detects double-free, races, canary mismatches, leaks |
+| `std.heap.BufferFirstAllocator` (replaces removed `StackFallbackAllocator` in 0.17) | Caller buffer (stack) with heap fallback | Needs backing allocator if buffer overflows |
 | `std.heap.FixedBufferAllocator` | Bounded, stack-sized, zero-heap | Fixed capacity, fails on overflow |
 | `std.heap.MemoryPool(T)` | High-frequency create/destroy of single type | Fast via free-list reuse; type must be >= pointer size |
-| `std.heap.MemoryPoolUnmanaged(T)` / `MemoryPoolAlignedUnmanaged` / `MemoryPoolExtraUnmanaged` | Unmanaged variants (caller provides allocator per call) | More control; avoids storing allocator in pool struct |
+| `std.heap.memory_pool.Aligned` / `std.heap.memory_pool.Extra` | Custom-aligned / extra-data pools (`*Managed` removed in 0.17) | Explicit alignment or payload |
 | `std.heap.c_allocator` | C interop, when you need malloc/free | No safety checks |
 | `std.testing.allocator` | Unit tests | Auto leak detection on scope exit |
 | `std.testing.io` | I/O testing | Test reader/writer helpers for testing I/O code without real files |
@@ -57,11 +58,13 @@ Need dynamic allocation?
   |
   +-- Single type, high churn?  --> MemoryPool(T)
   |
+  +-- Stack-first + heap fall?  --> BufferFirstAllocator
+  |
   +-- Known upper bound?        --> FixedBufferAllocator
   |
-  +-- General purpose, debug?   --> DebugAllocator
+  +-- General purpose, debug?   --> SafeAllocator (or init.gpa)
   |
-  +-- C FFI boundary?           --> c_allocator (or wrap in handle table)
+  +-- C FFI boundary?           --> typed opaque pointers (or handle table)
   |
   +-- Unit tests?               --> std.testing.allocator
 ```
@@ -209,20 +212,21 @@ fn format(x: i32) []u8 {
 }
 ```
 
-**Fix**: Accept a caller-provided buffer, or heap-allocate with `allocPrint`.
+**Fix**: Accept a caller-provided buffer, or heap-allocate with `gpa.print("{d}", .{x})`.
 
 ### Pitfall 2: ArrayList Append Invalidates Pointers
 
 ```zig
-var list = std.ArrayList(User).init(allocator);
-try list.append(.{ .name = "a" });
+var list: std.ArrayList(User) = .empty;
+defer list.deinit(gpa);
+try list.append(gpa, .{ .name = "a" });
 const ptr = &list.items[0];  // pointer into list's internal buffer
 
-try list.append(.{ .name = "b" });  // may realloc, ptr now dangling!
+try list.append(gpa, .{ .name = "b" });  // may realloc, ptr now dangling!
 ptr.name = "modified";  // UNDEFINED BEHAVIOR
 ```
 
-**Fix**: Don't hold pointers across mutations. Re-index after modification.
+**Fix**: Don't hold pointers across mutations. Re-index after modification. Also note: in 0.17, `list.toOwnedSlice(gpa)` transfers ownership of the backing allocation and resets `list.items.len = 0` — capture the returned slice (`const out = try list.toOwnedSlice(gpa);`), never read `list.items` after calling `toOwnedSlice`.
 
 ### Pitfall 3: HashMap getPtr + Modification
 
@@ -296,13 +300,17 @@ fn rehash(self: *Self) !void {
 }
 ```
 
-### Advanced: Error Logging
+### Error Logging Without `errdefer |err|`
+
+`errdefer |err|` capture was removed in 0.17. Split the fallible work into an inner helper and capture the error at the `catch |err|` boundary instead:
 
 ```zig
-const port = blk: {
-    errdefer |err| log.err("failed to read port: {}", .{err});
-    break :blk try parsePort(input);
-};
+pub fn parseConfigPort(input: []const u8) !u16 {
+    return parsePort(input) catch |err| {
+        log.err("failed to read port: {}", .{err});
+        return err;
+    };
+}
 ```
 
 ### Insight from matklad
@@ -358,37 +366,17 @@ if (!gop.found_existing) {
 
 ## C FFI Memory Boundaries
 
-### Handle Table Pattern (Used in libfst)
+### Typed Opaque Pointers (Preferred for Statically Typed FFI)
 
-Never expose raw Zig pointers to C. Use opaque integer handles:
-
-```zig
-fn HandleTable(comptime T: type) type {
-    return struct {
-        slots: ArrayListUnmanaged(?*T) = .{},
-        free_list: ArrayListUnmanaged(u32) = .{},
-
-        fn insert(self: *@This(), ptr: *T) u32 { ... }
-        fn get(self: *@This(), handle: u32) ?*T { ... }
-        fn remove(self: *@This(), handle: u32) bool { ... }
-    };
-}
-```
-
-This prevents:
-- **Double-free**: slot is null on second call
-- **Use-after-free**: freed slot returns null
-- **Type confusion**: separate tables per type
-
-### C Header Uses Integer Handles
+For Swift, C, and typed Python bindings, distinct C forward-declared opaque pointers (`typedef struct Foo Foo;`) catch type mismatches at compile time, remove global lock contention on a handle table, and work lock-free for immutable objects:
 
 ```c
-typedef uint32_t FstHandle;
-#define FST_INVALID_HANDLE UINT32_MAX
-
-FstHandle fst_create(void);
-void fst_free(FstHandle h);  // safe to call twice (second is no-op)
+typedef struct MyFrozen MyFrozen;
+MyFrozen* my_load(const char* path);
+void my_free(MyFrozen* obj);  /* NULL is a safe no-op; caller nulls pointer after free */
 ```
+
+Reserve integer handle tables for untyped script/sandbox boundaries that genuinely need stale-handle lookup protection rather than caller-managed lifetimes (`defer` / RAII wrappers).
 
 ### Allocation Pairing Rule
 
@@ -431,21 +419,21 @@ test "no leaks" {
 }
 ```
 
-### DebugAllocator (formerly GPA)
+### SafeAllocator (formerly DebugAllocator / GPA)
 
-For non-test code, wrap your allocator:
+For non-test code, wrap a backing allocator (`std.heap.page_allocator`):
 
 ```zig
-var debug = std.heap.DebugAllocator(.{}).init(std.heap.page_allocator);
-defer _ = debug.deinit();  // prints leak report
-const allocator = debug.allocator();
+var safe: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
+defer _ = safe.deinit();  // returns leak count and prints leak report
+const allocator = safe.allocator();
 ```
 
-Detects:
-- Double-free (crashes with stack trace)
-- Use-after-free (fills freed memory with `0xDD`)
-- Memory leaks (reports on deinit)
-- Wrong `old_mem.len` passed to free
+Guarantees:
+- `deinit` reports all leaks and frees all backing memory
+- Double-free and concurrent alloc/free/resize races panic or segfault
+- Most use-after-free writes segfault or panic (backing memory is not reused while live)
+- Allocation mismatches or cross-instance frees (different `Options.canary`) panic
 
 ### FailingAllocator for OOM Testing
 

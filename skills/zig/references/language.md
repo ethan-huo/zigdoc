@@ -18,17 +18,17 @@ Core language features, control flow, and type system fundamentals.
 
 ### Primitive Types
 ```zig
-// Integers (signed and unsigned, any bit width 1-65535)
+// Integers (signed and unsigned, arbitrary bit widths; u0 exists, i0 removed in 0.17)
 i8, i16, i32, i64, i128, isize   // signed
 u8, u16, u32, u64, u128, usize   // unsigned
-i7, u24, i53                      // arbitrary widths
+i7, u24, i53, u0                 // arbitrary widths
 
 // Floats
 f16, f32, f64, f80, f128
 
 // Other
 bool                // true or false
-void                // zero-size type
+void                // zero-size type (literal syntax is `{}`; `void{}` removed in 0.17)
 noreturn            // function never returns
 type                // type of types (comptime only)
 anyopaque           // type-erased pointer target
@@ -63,7 +63,7 @@ const z: u32 = @bitCast(float_val);  // reinterpret bits
 // Fixed-size arrays
 const arr: [5]u8 = .{ 1, 2, 3, 4, 5 };
 const arr2 = [_]u8{ 1, 2, 3 };         // infer length
-const zeros = [_]u8{0} ** 100;         // repeat pattern
+const zeros: [100]u8 = @splat(0);      // repeat value (** removed in 0.17)
 
 // Sentinel-terminated arrays
 const str: [5:0]u8 = "hello".*;        // null-terminated
@@ -251,11 +251,15 @@ fn example() !void {
     return ptr;  // errdefer does NOT run
 }
 
-// errdefer with capture
+// Capture and log errors by wrapping the fallible work in a helper function
+// (`errdefer |err|` was removed in Zig 0.17.0)
 fn example() !void {
-    errdefer |err| {
+    exampleInner() catch |err| {
         log.err("Failed with: {}", .{err});
+        return err;
     };
+}
+fn exampleInner() !void {
     try riskyOperation();
 }
 ```
@@ -468,8 +472,9 @@ const HttpStatus = enum(u16) {
     _,  // non-exhaustive marker
 };
 
-const code: u16 = @intFromEnum(HttpStatus.ok);  // 200
-const status: HttpStatus = @enumFromInt(404);    // .not_found
+const code: u16 = @backingInt(HttpStatus.ok);    // 200
+const status: HttpStatus = @fromBackingInt(404); // .not_found (replaces deprecated @intFromEnum/@enumFromInt)
+// Empty enums require `noreturn` backing integer if explicit: `enum(noreturn) {}`
 ```
 
 ### Enum Methods
@@ -561,6 +566,11 @@ const arr = [_]u8{ 1, 2, 3, 4, 5 };
 const slice: []const u8 = &arr;
 const sub: []const u8 = arr[1..4];  // {2, 3, 4}
 
+// Comptime-length slice dereference & array pointer coercion (0.17.0+)
+const comptime_slice: []const u16 = &.{ 1, 2, 3 };
+const copied_arr: [3]u16 = comptime_slice.*;
+const arr_ptr: *const [3]u16 = comptime_slice;
+
 // Slice operations
 const len = slice.len;
 const ptr = slice.ptr;  // [*]const u8
@@ -602,7 +612,7 @@ comptime {
 
 // Comptime parameter
 fn repeat(comptime n: usize, value: u8) [n]u8 {
-    return [_]u8{value} ** n;
+    return @splat(value);
 }
 ```
 
@@ -637,15 +647,10 @@ fn isInteger(comptime T: type) bool {
     return @typeInfo(T) == .int;
 }
 
-fn fieldNames(comptime T: type) []const []const u8 {
+fn fieldNames(comptime T: type) []const [:0]const u8 {
     const info = @typeInfo(T);
     if (info != .@"struct") @compileError("expected struct");
-
-    var names: [info.@"struct".fields.len][]const u8 = undefined;
-    for (info.@"struct".fields, 0..) |field, i| {
-        names[i] = field.name;
-    }
-    return &names;
+    return info.@"struct".field_names;
 }
 ```
 
@@ -656,9 +661,10 @@ inline for (0..4) |i| {
     array[i] = computeValue(i);
 }
 
-// Generate code for each field
-inline for (std.meta.fields(T)) |field| {
-    @field(value, field.name) = default;
+// Generate code for each field (SoA fields in 0.17+)
+const info = @typeInfo(T).@"struct";
+inline for (info.field_names) |field_name| {
+    @field(value, field_name) = default;
 }
 ```
 

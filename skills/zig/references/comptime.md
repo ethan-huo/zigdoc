@@ -9,6 +9,7 @@ Zig's comptime system enables metaprogramming through partial evaluation and typ
 - [Loop Variants](#loop-variants)
 - [Branch Elimination](#branch-elimination)
 - [Type Generation](#type-generation)
+- [0.17 Behavior Changes](#017-behavior-changes)
 - [0.16 Behavior Changes](#016-behavior-changes)
 - [Limitations](#limitations)
 
@@ -78,28 +79,29 @@ const config = parseConfig(@embedFile("config.json"));
 
 | Builtin | Purpose |
 |---------|---------|
-| `@typeInfo(T)` | Get type metadata as `std.builtin.Type` |
+| `@typeInfo(T)` | Get type metadata as `std.lang.Type` (replaces deprecated `std.builtin.Type`) |
 | `@TypeOf(expr)` | Get type of expression |
 | `@typeName(T)` | Get type name as `[:0]const u8` |
-| `@hasDecl(T, name)` | Check if type has declaration |
+| `@hasDecl(T, name)` | Check if `T` has a **`pub`** declaration (`pub`-only in 0.17+) |
 | `@hasField(T, name)` | Check if type has field |
 | `@field(value, name)` | Access field by comptime-known name |
 
-### Type Reification Builtins (0.16+)
+### Type Reification Builtins (0.16+ / 0.17+ Signatures)
 
-`@Type` was removed in 0.16. Use dedicated builtins instead:
+`@Type` was removed in 0.16. Use dedicated builtins (note SoA field parameters matching `std.lang.Type` in 0.17+):
 
 | Builtin | Creates |
 |---------|---------|
 | `@Int(.signed, bits)` | Integer type (replaces `std.meta.Int`) |
 | `@Int(.unsigned, bits)` | Unsigned integer type |
-| `@Struct(fields, decls, is_tuple, layout)` | Struct type |
-| `@Union(layout, tag_type, fields, decls)` | Union type |
-| `@Enum(tag_type, fields, is_exhaustive)` | Enum type |
-| `@Pointer(info)` | Pointer type |
-| `@Fn(info)` | Function type |
+| `@Struct(layout, backing_int, field_names, field_types, field_attrs)` | Struct type (`std.lang.Type.Struct.FieldAttributes`) |
+| `@Union(layout, tag_type, field_names, field_types, field_attrs)` | Union type (`std.lang.Type.Union.FieldAttributes`) |
+| `@Enum(tag_type, mode, field_names, field_values)` | Enum type (`mode: .exhaustive` / `.nonexhaustive`) |
+| `@Pointer(size, attrs, Child, sentinel)` | Pointer type (`attrs: std.lang.Type.Pointer.Attributes`) |
+| `@Fn(param_types, param_attrs, ReturnType, attrs)` | Function type (`ParamAttributes`, `Attributes`) |
 | `@Tuple(&.{ T1, T2, ... })` | Tuple type (replaces `std.meta.Tuple`) |
 | `@EnumLiteral()` | Enum literal type |
+| `@SpirvType(options)` | SPIR-V type (`.sampler`, `.image`, `.sampled_image`, `.runtime_array`; 0.17+) |
 
 Error sets **cannot be reified**—use `error{ Foo, Bar }` syntax directly.
 
@@ -128,21 +130,27 @@ const enum_info = @typeInfo(MyEnum).@"enum";
 const fn_info = @typeInfo(@TypeOf(myFn)).@"fn";
 ```
 
-### Common Type Info Fields
+### Common Type Info Fields (SoA in 0.17+)
 
 **Struct:**
 ```zig
 const info = @typeInfo(MyStruct).@"struct";
-// info.fields: []const StructField
-// info.decls: []const Declaration
+// info.field_names: []const [:0]const u8
+// info.field_types: []const type
+// info.field_attrs: []const std.lang.Type.Struct.FieldAttributes
+// info.decl_names: []const [:0]const u8
 // info.is_tuple: bool
+// info.backing_integer: ?type
 ```
 
 **Union:**
 ```zig
 const info = @typeInfo(MyUnion).@"union";
 // info.tag_type: ?type (null if untagged)
-// info.fields: []const UnionField
+// info.field_names: []const [:0]const u8
+// info.field_types: []const type
+// info.field_attrs: []const std.lang.Type.Union.FieldAttributes
+// info.decl_names: []const [:0]const u8
 // info.layout: .auto, .@"extern", .@"packed"
 ```
 
@@ -150,8 +158,10 @@ const info = @typeInfo(MyUnion).@"union";
 ```zig
 const info = @typeInfo(MyEnum).@"enum";
 // info.tag_type: type (backing integer)
-// info.fields: []const EnumField
-// info.is_exhaustive: bool
+// info.mode: std.lang.Type.Enum.Mode (.exhaustive or .nonexhaustive)
+// info.field_names: []const [:0]const u8
+// info.field_values: []const comptime_int
+// info.decl_names: []const [:0]const u8
 ```
 
 ### Creating Union Values with Comptime Tag
@@ -180,9 +190,9 @@ Full compile-time evaluation. Can use `break` to return values. Cannot reference
 ```zig
 // Return value from comptime loop
 fn hasField(comptime T: type, comptime name: []const u8) bool {
-    const fields = @typeInfo(T).@"struct".fields;
-    return comptime for (fields) |f| {
-        if (std.mem.eql(u8, f.name, name)) break true;
+    const field_names = @typeInfo(T).@"struct".field_names;
+    return comptime for (field_names) |field_name| {
+        if (std.mem.eql(u8, field_name, name)) break true;
     } else false;
 }
 
@@ -205,20 +215,20 @@ Loop unrolling with code generation. Body is duplicated per iteration. Can refer
 ```zig
 fn printFields(value: anytype) void {
     const T = @TypeOf(value);
-    const fields = @typeInfo(T).@"struct".fields;
+    const field_names = @typeInfo(T).@"struct".field_names;
 
     // Each iteration generates separate code
-    inline for (fields) |field| {
-        const field_value = @field(value, field.name);
-        std.debug.print("{s} = {any}\n", .{ field.name, field_value });
+    inline for (field_names) |field_name| {
+        const field_value = @field(value, field_name);
+        std.debug.print("{s} = {any}\n", .{ field_name, field_value });
     }
 }
 
 // Runtime comparison via unrolling
 fn eqlAny(comptime T: type, a: T, b: T) bool {
-    const fields = @typeInfo(T).@"struct".fields;
-    inline for (fields) |field| {
-        if (@field(a, field.name) != @field(b, field.name)) {
+    const field_names = @typeInfo(T).@"struct".field_names;
+    inline for (field_names) |field_name| {
+        if (@field(a, field_name) != @field(b, field_name)) {
             return false;  // Runtime return
         }
     }
@@ -260,7 +270,7 @@ fn process(comptime T: type, value: T) T {
 
 ```zig
 const builtin = @import("builtin");
-const native_endian = builtin.cpu.arch.endian();
+const native_endian = builtin.target.cpu.arch.endian();
 
 pub fn readIntBig(comptime T: type, bytes: []const u8) T {
     const value: T = @bitCast(bytes[0..@sizeOf(T)].*);
@@ -326,26 +336,30 @@ Generate a subset union type from a larger union:
 ```zig
 pub fn Subset(comptime T: type, comptime fields: []const std.meta.FieldEnum(T)) type {
     const source_info = @typeInfo(T).@"union";
-    var new_fields: [fields.len]std.builtin.Type.UnionField = undefined;
+    var new_names: [fields.len][:0]const u8 = undefined;
+    var new_types: [fields.len]type = undefined;
+    var new_attrs: [fields.len]std.lang.Type.Union.FieldAttributes = undefined;
 
     for (fields, 0..) |field_enum, i| {
         const field_name = @tagName(field_enum);
-        for (source_info.fields) |source_field| {
-            if (std.mem.eql(u8, source_field.name, field_name)) {
-                new_fields[i] = source_field;
+        for (source_info.field_names, source_info.field_types, source_info.field_attrs) |name, FType, attrs| {
+            if (std.mem.eql(u8, name, field_name)) {
+                new_names[i] = name;
+                new_types[i] = FType;
+                new_attrs[i] = attrs;
                 break;
             }
         }
     }
 
     // Build an untagged union first to derive its FieldEnum for the tag.
-    // @Union replaces @Type(.{ .@"union" = ... }) in 0.16.
-    const UntaggedSubset = @Union(source_info.layout, null, &new_fields, &.{});
+    const UntaggedSubset = @Union(source_info.layout, null, &new_names, &new_types, &new_attrs);
     return @Union(
         source_info.layout,
         std.meta.FieldEnum(UntaggedSubset),
-        &new_fields,
-        &.{},
+        &new_names,
+        &new_types,
+        &new_attrs,
     );
 }
 ```
@@ -364,12 +378,12 @@ pub fn toFull(comptime Full: type, subset: anytype) Full {
 
 /// Try to narrow full union to subset type.
 pub fn toSubset(comptime Subset: type, full: anytype) ?Subset {
-    const subset_fields = @typeInfo(Subset).@"union".fields;
+    const subset_names = @typeInfo(Subset).@"union".field_names;
     return switch (full) {
         inline else => |payload, tag| {
-            inline for (subset_fields) |sf| {
-                if (std.mem.eql(u8, sf.name, @tagName(tag))) {
-                    return @unionInit(Subset, sf.name, payload);
+            inline for (subset_names) |name| {
+                if (std.mem.eql(u8, name, @tagName(tag))) {
+                    return @unionInit(Subset, name, payload);
                 }
             }
             return null;
@@ -378,7 +392,32 @@ pub fn toSubset(comptime Subset: type, full: anytype) ?Subset {
 }
 ```
 
-**Verified in stdlib:** `std/meta.zig`, `std/json/static.zig:299-302`
+**Verified in stdlib:** `std/meta.zig`, `std/json/static.zig`
+
+---
+
+## 0.17 Behavior Changes
+
+### `@hasDecl` Returns `true` Only for Public Declarations
+
+In 0.17.0, `@hasDecl(T, name)` no longer checks private declarations in the same file — it returns `true` **only for `pub` declarations**, independent of file location:
+
+```zig
+const Foo = struct {
+    const private_decl = 1;
+    pub const public_decl = 2;
+};
+
+// Even inside the same file as Foo:
+comptime {
+    std.debug.assert(!@hasDecl(Foo, "private_decl"));
+    std.debug.assert(@hasDecl(Foo, "public_decl"));
+}
+```
+
+### Struct-of-Arrays (SoA) `std.lang.Type`
+
+`std.builtin` is deprecated in favor of `std.lang`. `@typeInfo` structs/unions/enums expose separate SoA slices (`field_names`, `field_types`, `field_attrs`, `field_values`, `decl_names`) instead of `.fields` and `.decls` AoS arrays, and `std.meta.fieldInfo` / `fieldNames` / `fieldTypes` are deprecated.
 
 ---
 
@@ -498,9 +537,10 @@ fn addMethod(comptime T: type, comptime name: []const u8, impl: anytype) type { 
 | Type reflection | Yes | `@typeInfo`, `@TypeOf` |
 | Create integer type | Yes | `@Int(.unsigned, bits)` |
 | Create tuple type | Yes | `@Tuple(&.{ T1, T2 })` |
-| Create struct type | Yes | `@Struct(fields, decls, is_tuple, layout)` |
-| Create union type | Yes | `@Union(layout, tag, fields, decls)` |
-| Create enum type | Yes | `@Enum(tag_type, fields, is_exhaustive)` |
+| Create struct type | Yes | `@Struct(layout, backing_int, names, types, attrs)` |
+| Create union type | Yes | `@Union(layout, tag_type, names, types, attrs)` |
+| Create enum type | Yes | `@Enum(tag_type, mode, names, values)` |
+| Create SPIR-V type | Yes | `@SpirvType(options)` |
 | Create error set | Yes | `error{ Foo, Bar }` literal — no builtin |
 | Return types from functions | Yes | Return struct from function |
 | Add methods to types | No | Define in type definition |

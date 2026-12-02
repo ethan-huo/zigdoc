@@ -127,7 +127,13 @@ Remove `volatile` qualifier from pointer.
 ```zig
 @bitCast(value: anytype) anytype
 ```
-Reinterpret bits as different type. Sizes must match. Return type inferred.
+Reinterpret the **endian-agnostic logical bit representation** as another type with matching bit size (`void`, `bool`, integers, floats, explicit-backed `enum(T)`/`packed struct(T)`/`packed union(T)`, or arrays/vectors thereof).
+
+- **0.17.0 changes:**
+  - Arrays and vectors concatenate elements in order starting at index 0 (same as memory on little-endian, **silently different on big-endian** compared to 0.16).
+  - **`extern struct` and `extern union` are forbidden** — use `@ptrCast(&bytes)` or an `extern union` for in-memory type punning.
+  - Destination `enum` types safety-check for invalid tag values.
+
 ```zig
 const bits: u32 = @bitCast(@as(f32, 1.0));
 const f: f32 = @bitCast(@as(u32, 0x3f800000));
@@ -151,24 +157,26 @@ const small: u8 = @truncate(@as(u32, 0x12345678));  // 0x78
 const x: u8 = @intFromBool(true);  // 1
 ```
 
-### @intFromEnum
+### @backingInt *(new in 0.17.0, replaces @intFromEnum)*
 ```zig
-@intFromEnum(value: anytype) anytype
+@backingInt(value: anytype) std.meta.BackingInt(@TypeOf(value))
 ```
-Enum → backing integer type.
+Extract backing integer from any enum, tagged union (returns active tag's backing integer), or explicit-backed bitpack (`packed struct(T)` / `packed union(T)`).
 ```zig
 const State = enum(u8) { idle = 0, running = 1 };
-const n: u8 = @intFromEnum(State.running);  // 1
+const n: u8 = @backingInt(State.running);  // 1
 ```
 
-### @enumFromInt
+### @fromBackingInt *(new in 0.17.0, replaces @enumFromInt)*
 ```zig
-@enumFromInt(int: anytype) anytype
+@fromBackingInt(int: anytype) anytype
 ```
-Integer → enum. Return type inferred.
+Construct an enum or explicit-backed bitpack from its backing integer. Return type inferred. Invalid enum tag values or `undefined` trigger safety-checked Illegal Behavior. Empty enums with explicit backing types require `noreturn` (`enum(noreturn) {}`).
 ```zig
-const state: State = @enumFromInt(1);  // State.running
+const state: State = @fromBackingInt(@as(u8, 1));  // State.running
 ```
+
+> `@intFromEnum` and `@enumFromInt` are **deprecated in 0.17.0** (`zig fmt` auto-upgrades them to `@backingInt` and `@fromBackingInt`).
 
 ### @errorFromInt
 ```zig
@@ -178,7 +186,7 @@ Integer → error. Return type inferred.
 
 ### @intFromError
 ```zig
-@intFromError(err: anytype) std.meta.Int(.unsigned, @bitSizeOf(anyerror))
+@intFromError(err: anytype) @Int(.unsigned, @bitSizeOf(anyerror))
 ```
 Error → integer.
 
@@ -240,6 +248,16 @@ const x = @divFloor(-7, 3);  // -3
 Truncating division (rounds toward zero).
 ```zig
 const x = @divTrunc(-7, 3);  // -2
+```
+
+### @divCeil *(new in 0.17.0)*
+```zig
+@divCeil(numerator: T, denominator: T) T
+```
+Ceiling division (rounds toward positive infinity). Caller guarantees `denominator != 0` and no overflow.
+```zig
+const a = @divCeil(5, 3);   // 2
+const b = @divCeil(-5, 3);  // -1
 ```
 
 ### @mod
@@ -492,14 +510,15 @@ const T = @TypeOf(some_value);
 
 ### @typeInfo
 ```zig
-@typeInfo(comptime T: type) std.builtin.Type
+@typeInfo(comptime T: type) std.lang.Type
 ```
-Get detailed type information.
+Get detailed type information (`std.lang.Type` replaces deprecated `std.builtin.Type` in 0.17; structs/unions/enums use SoA slices).
 ```zig
 const info = @typeInfo(MyStruct);
 if (info == .@"struct") {
-    for (info.@"struct".fields) |field| {
-        // field.name, field.type, etc.
+    inline for (info.@"struct".field_names, info.@"struct".field_types) |name, FType| {
+        _ = name;
+        _ = FType;
     }
 }
 ```
@@ -509,13 +528,13 @@ if (info == .@"struct") {
 
 ---
 
-### Type Constructor Builtins *(new in 0.16.0)*
+### Type Constructor Builtins *(0.16.0+, SoA `std.lang.Type` in 0.17.0)*
 
-These replace `@Type(std.builtin.Type{ ... })` with explicit, self-documenting constructors.
+These replace `@Type(...)` with explicit constructors.
 
 #### @Int
 ```zig
-@Int(comptime signedness: std.builtin.Signedness, comptime bits: u16) type
+@Int(comptime signedness: std.lang.Signedness, comptime bits: u16) type
 ```
 Construct an integer type.
 ```zig
@@ -526,11 +545,11 @@ const S = @Int(.signed, 7);     // i7
 #### @Struct
 ```zig
 @Struct(
-    comptime layout: std.builtin.Type.ContainerLayout,
-    comptime BackingInt: ?type,
-    comptime names: []const []const u8,
-    comptime types: []const type,
-    comptime attrs: []const std.builtin.Type.StructField,
+    comptime layout: std.lang.Type.ContainerLayout,
+    comptime backing_int: ?type,
+    comptime field_names: []const []const u8,
+    comptime field_types: []const type,
+    comptime field_attrs: []const std.lang.Type.Struct.FieldAttributes,
 ) type
 ```
 Construct a struct type at comptime.
@@ -538,11 +557,11 @@ Construct a struct type at comptime.
 #### @Union
 ```zig
 @Union(
-    comptime layout: std.builtin.Type.ContainerLayout,
-    comptime TagType: ?type,
-    comptime names: []const []const u8,
-    comptime types: []const type,
-    comptime attrs: []const std.builtin.Type.UnionField,
+    comptime layout: std.lang.Type.ContainerLayout,
+    comptime tag_type: ?type,
+    comptime field_names: []const []const u8,
+    comptime field_types: []const type,
+    comptime field_attrs: []const std.lang.Type.Union.FieldAttributes,
 ) type
 ```
 Construct a union type at comptime.
@@ -550,10 +569,10 @@ Construct a union type at comptime.
 #### @Enum
 ```zig
 @Enum(
-    comptime TagInt: type,
-    comptime mode: std.builtin.Type.Enum.Mode,
-    comptime names: []const []const u8,
-    comptime values: anytype,
+    comptime tag_type: type,
+    comptime mode: std.lang.Type.Enum.Mode,
+    comptime field_names: []const []const u8,
+    comptime field_values: anytype,
 ) type
 ```
 Construct an enum type at comptime.
@@ -561,9 +580,9 @@ Construct an enum type at comptime.
 #### @Pointer
 ```zig
 @Pointer(
-    comptime size: std.builtin.Type.Pointer.Size,
-    comptime attrs: std.builtin.Type.Pointer,
-    comptime Element: type,
+    comptime size: std.lang.Type.Pointer.Size,
+    comptime attrs: std.lang.Type.Pointer.Attributes,
+    comptime child: type,
     comptime sentinel: ?*const anyopaque,
 ) type
 ```
@@ -572,13 +591,19 @@ Construct a pointer type at comptime.
 #### @Fn
 ```zig
 @Fn(
-    comptime param_types: []const type,
-    comptime param_attrs: []const std.builtin.Type.Fn.Param,
-    comptime ReturnType: type,
-    comptime attrs: std.builtin.Type.Fn,
+    comptime param_types: []const ?type,
+    comptime param_attrs: []const std.lang.Type.Fn.ParamAttributes,
+    comptime return_type: ?type,
+    comptime attrs: std.lang.Type.Fn.Attributes,
 ) type
 ```
 Construct a function type at comptime.
+
+#### @SpirvType *(new in 0.17.0)*
+```zig
+@SpirvType(comptime options: std.lang.Type.Spirv) type
+```
+Create a SPIR-V image, sampler, sampled image, or runtime array type (compile error when not targeting SPIR-V).
 
 #### @Tuple
 ```zig
@@ -608,7 +633,7 @@ const name = @typeName(u32);  // "u32"
 ```zig
 @hasDecl(comptime T: type, comptime name: []const u8) bool
 ```
-Check if type has declaration (const, fn, etc.).
+Check if type has a **`pub`** declaration (const, var, fn). **0.17.0 change:** returns `true` *only* for `pub` declarations, even inside the same file.
 ```zig
 if (@hasDecl(T, "init")) { T.init(); }
 ```
@@ -717,7 +742,7 @@ fn method(self: *Self) void { ... }
 
 ### @src
 ```zig
-@src() std.builtin.SourceLocation
+@src() std.lang.SourceLocation
 ```
 Get current source location (file, line, column, fn name).
 
@@ -759,14 +784,15 @@ const v: Vec4f = .{ 1.0, 2.0, 3.0, 4.0 };
 ```zig
 @splat(value: anytype) anytype
 ```
-Create vector with all elements equal to value. Return type inferred.
+Create an **array** or **SIMD vector** with all elements equal to `value`. Return type inferred. In 0.17+, `@splat` replaces the removed `**` array multiplication operator.
 ```zig
 const ones: @Vector(4, f32) = @splat(1.0);
+const zeros: [64]u8 = @splat(0);
 ```
 
 ### @reduce
 ```zig
-@reduce(comptime op: std.builtin.ReduceOp, value: anytype) ElementType
+@reduce(comptime op: std.lang.ReduceOp, value: anytype) ElementType
 ```
 Reduce vector to scalar.
 ```zig
@@ -795,50 +821,24 @@ Element-wise select: `pred[i] ? a[i] : b[i]`.
 
 ## C Interop
 
-### @cImport *(deprecated in 0.16.0)*
-```zig
-@cImport(expr) type
-```
-> **DEPRECATED in 0.16.0** — use `addTranslateC` in `build.zig` instead. `@cImport` will be removed in a future release.
+### `@cImport` / `@cInclude` / `@cDefine` / `@cUndef` *(removed in 0.17.0)*
+> **REMOVED in 0.17.0.** Furthermore, `b.addTranslateC` is **deprecated** in favor of the official external ZSF `translate-c` package (`zig fetch --save git+https://codeberg.org/ziglang/translate-c#zig-0.17.x`).
 
 ```zig
-// build.zig (0.16.0+ preferred approach)
-const c_translate = b.addTranslateC(.{
-    .root_source_file = b.path("src/c_headers.h"),
+// build.zig (0.17.0+ preferred approach)
+const Translator = @import("translate_c").Translator;
+
+const translate_c = b.dependency("translate_c", .{});
+const translator: Translator = .init(translate_c, .{
+    .c_source_file = b.path("src/c_headers.h"),
     .target = target,
     .optimize = optimize,
 });
-exe.root_module.addImport("c", c_translate.createModule());
+exe.root_module.addImport("c", translator.mod);
 
 // then in source:
 const c = @import("c");
 ```
-
-Legacy syntax (deprecated):
-```zig
-const c = @cImport({
-    @cDefine("_GNU_SOURCE", {});
-    @cInclude("stdio.h");
-});
-```
-
-### @cInclude
-```zig
-@cInclude(comptime path: []const u8) void
-```
-Include C header (inside `@cImport`). Deprecated alongside `@cImport`.
-
-### @cDefine
-```zig
-@cDefine(comptime name: []const u8, value) void
-```
-Define C macro (inside `@cImport`). Deprecated alongside `@cImport`.
-
-### @cUndef
-```zig
-@cUndef(comptime name: []const u8) void
-```
-Undefine C macro. Deprecated alongside `@cImport`.
 
 ### @extern
 ```zig
@@ -857,7 +857,7 @@ Export symbol. **Takes pointer in 0.14.0+**.
 
 ### C Varargs
 ```zig
-@cVaStart() std.builtin.VaList    // Start vararg processing
+@cVaStart() std.lang.VaList       // Start vararg processing
 @cVaArg(*VaList, T) T             // Get next vararg
 @cVaCopy(*VaList) VaList          // Copy vararg state
 @cVaEnd(*VaList) void             // End vararg processing
@@ -867,7 +867,7 @@ Export symbol. **Takes pointer in 0.14.0+**.
 
 ### @branchHint
 ```zig
-@branchHint(hint: std.builtin.BranchHint) void
+@branchHint(hint: std.lang.BranchHint) void
 ```
 Hint branch likelihood. Must be first statement in branch.
 ```zig
@@ -908,7 +908,7 @@ Enable/disable safety checks in current scope.
 
 ### @setFloatMode
 ```zig
-@setFloatMode(mode: std.builtin.FloatMode) void
+@setFloatMode(mode: std.lang.FloatMode) void
 ```
 Set floating-point optimization mode.
 ```zig
@@ -929,13 +929,13 @@ Get frame pointer of current function.
 
 ### @errorReturnTrace
 ```zig
-@errorReturnTrace() ?*std.builtin.StackTrace
+@errorReturnTrace() ?*std.lang.StackTrace
 ```
 Get error return trace (if available).
 
 ### @call
 ```zig
-@call(modifier: std.builtin.CallModifier, fn: anytype, args: anytype) anytype
+@call(modifier: std.lang.CallModifier, fn: anytype, args: anytype) anytype
 ```
 Call function with modifier.
 ```zig

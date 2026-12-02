@@ -1,4 +1,4 @@
-# Zig Code Review Reference (0.16.x)
+# Zig Code Review Reference (0.17.x)
 
 Systematic code review checklist organized by detection confidence level. Work through sections in order: ALWAYS FLAG → FLAG WITH CONTEXT → SUGGEST.
 
@@ -17,8 +17,10 @@ Systematic code review checklist organized by detection confidence level. Work t
 | `writer(&buf)` without `.flush()` | Missing flush | Data loss | Add `try w.flush()` |
 | `.{}` on container type | Wrong init | Compile error | Use `.empty` or `.init` |
 | `root_source_file` in build.zig | Old build API | Compile error | Use `root_module = b.createModule(...)` |
+| `b.args` / `b.build_root` in build.zig | Removed 0.17 API | Compile error | `run_cmd.addPassthruArgs()` / `b.root` |
 | `"{}"` with custom format method | Old format spec | Compile error | Use `"{f}"` (see [1.4](#14-api-signature-changes)) |
 | `getOrPut` then `ensure*` | Exception safety | Orphan entries | Reserve first, mutate with `*AssumeCapacity` |
+| `containsAtLeastScalar(T, s, n, elem)` | Arg swap (0.17) | Wrong logic | Arg order is `(T, list, element, minimum)`! |
 
 ### Guaranteed Bug Patterns
 
@@ -29,7 +31,10 @@ Systematic code review checklist organized by detection confidence level. Work t
 | `catch unreachable` on alloc/create | Runtime panic | Allocation can fail |
 | `return &local_var` | Dangling pointer | Returns address of stack variable |
 | `&packed_struct.field` | Undefined behavior | Pointer to packed struct field |
-| `DebugAllocator` without `defer.*deinit()` | No leak detection | Missing cleanup |
+| `@bitCast(arr_or_vec)` on non-LE or `extern struct` | Silent bug / compile error | Audit endianness; use `@ptrCast` for `extern` |
+| `SafeAllocator` / `DebugAllocator` without `defer.*deinit()` | No leak detection | Missing cleanup |
+| Reading `list.items` after `toOwnedSlice()` | Empty/wrong slice (0.17) | Capture return value instead |
+| `@hasDecl(T, priv_decl)` in same file | Silent `false` in 0.17 | Make decl `pub`; `@hasDecl` is `pub`-only |
 | build.zig without `standardTargetOptions` | No cross-compile | Missing standard options |
 
 ### Context-Dependent Checks
@@ -50,7 +55,7 @@ Systematic code review checklist organized by detection confidence level. Work t
 |--------|------------|---------|
 | Imports not grouped | std → third-party → local | [3.8](#38-import-organization) |
 | Global allocator variable | Accept as parameter | [3.9](#39-allocator-design) |
-| `allocPrint` for bounded strings | Use `bufPrint` with stack buffer | [3.10](#310-stack-vs-heap-allocation) |
+| `gpa.print` for bounded strings | Use `bufPrint` with stack buffer | [3.10](#310-stack-vs-heap-allocation) |
 | Runtime constant lookup | Comptime lookup table | [3.11](#311-comptime-optimization) |
 | `expectEqual` with strings/slices | Use `expectEqualStrings`/`expectEqualSlices` | [3.14](#314-testing-best-practices) |
 | `len`, `pos`, `n` for numeric vars | Use `_count`/`_index`/`_size`/`_offset` suffixes | [3.17](#317-numeric-variable-naming-indexcountoffsetsize) |
@@ -90,6 +95,12 @@ Objective errors that cause compilation failures or guaranteed runtime bugs.
 | `@setCold(true/false)` | `@branchHint(.cold)` | Compile error |
 | `@setAlignStack()` | `callconv(.withStackAlign(...))` | Compile error |
 | `std.BoundedArray` | `ArrayList.initBuffer()` | Compile error |
+| `@cImport` / `@cInclude` / `@cDefine` | External ZSF `translate-c` package (`Translator.init`) | Compile error (0.17) |
+| `errdefer \|err\| { ... }` | Inner helper function + `catch \|err\|` | Compile error (0.17) |
+| Array multiplication `a ** b` | `[N]T = @splat(val)` | Compile error (0.17) |
+| `void{}` / `i0` | `{}` / `u0` | Compile error (0.17) |
+| `b.args` in build.zig | `run_cmd.addPassthruArgs()` | Compile error (0.17) |
+| `StackFallbackAllocator` / `stackFallback` | `BufferFirstAllocator.init(&buf, gpa)` | Compile error (0.17) |
 
 **Wrong:**
 ```zig
@@ -128,7 +139,7 @@ var stack = std.ArrayList(i32).initBuffer(&buffer);
 try stack.appendSliceBounded(initial);
 ```
 
-### 1.2 Changed Syntax (0.14+/0.16+)
+### 1.2 Changed Syntax & Semantics (0.14–0.17)
 
 | Detect | New | Risk |
 |--------|-----|------|
@@ -140,13 +151,19 @@ try stack.appendSliceBounded(initial);
 | `callconv(.C)` | `callconv(.c)` | Compile error |
 | `callconv(.Stdcall)` | `callconv(.x86_stdcall)` | Compile error |
 | `@Type(.{ .int = ... })` | `@Int(signedness, bits)` | Removed in 0.16 |
-| `@Type(.{ .@"struct" = ... })` | `@Struct(...)` | Removed in 0.16 |
-| `@intFromFloat(val)` | `@trunc(val)` | Deprecated in 0.16 |
-| `@cImport(@cInclude(...))` | `b.addTranslateC(...)` | Deprecated in 0.16 |
+| `@Type(.{ .@"struct" = ... })` | `@Struct(...)` (SoA args in 0.17) | Removed in 0.16 / SoA 0.17 |
+| `@intFromFloat(val)` | `@trunc(val)` | Deprecated |
+| `@intFromEnum` / `@enumFromInt` | `@backingInt` / `@fromBackingInt` | Deprecated in 0.17 |
+| `b.addTranslateC(...)` | External ZSF `translate-c` package | Deprecated in 0.17 |
 | `std.fs.Dir` / `std.fs.File` | `std.Io.Dir` / `std.Io.File` | 0.16 migration |
 | `std.Thread.Pool` | `std.Io.Group` / `io.async` | Removed in 0.16 |
-| `std.Thread.Mutex` | `std.Io.Mutex` | 0.16 migration |
-| Pointers in packed structs | `usize` + `@ptrFromInt` | Error in 0.16 |
+| `std.Thread.Mutex` | `std.Io.Mutex` | Removed in 0.16 |
+| Pointers in packed structs | `usize` + `@ptrFromInt` | Error in 0.16+ |
+| `@bitCast(extern_struct)` / `extern union` | `@ptrCast(&bytes)` | Compile error (0.17) |
+| `std.builtin.*` / `.fields` on `@typeInfo` | `std.lang.*` / SoA `.field_names`, `.field_types` | Breaking in 0.17 |
+| `OptimizeMode.Debug` / `.ReleaseFast` | `std.lang.Optimize.debug` / `.fast` | Breaking `==`/`!=` (0.17) |
+| `builtin.cpu/os/abi/object_format` | `builtin.target.cpu/os/abi/ofmt` | Deprecated in 0.17 |
+| `@hasDecl(T, private_decl)` | Must be `pub`; `@hasDecl` is `pub`-only | Silent `false` in 0.17 |
 
 **Wrong:**
 ```zig
@@ -210,12 +227,15 @@ export fn foo() callconv(.c) void {}
 |--------|-----|------|
 | `root_source_file` | `root_module = b.createModule(...)` | Compile error |
 | `exe.addModule(...)` | `exe.root_module.addImport(...)` | Compile error |
-| `GeneralPurposeAllocator` | `DebugAllocator` | Alias works |
+| `DebugAllocator` / `GeneralPurposeAllocator` | `SafeAllocator.init(backing, .{})` | Deprecated in 0.17 |
+| `std.fmt.allocPrint` / `allocPrintSentinel` | `allocator.print` / `allocator.printSentinel` | Moved in 0.17 |
+| `list.getLast()` / `getLastOrNull()` | `list.last().?` / `list.last()` | Deprecated in 0.17 |
+| `std.bit_set.*BitSet` / `.initEmpty()` | `std.bit_set.{Integer,Array,Static,Dynamic}` / `.empty` | Renamed / Removed (0.17) |
+| `b.build_root` / `addPrefixed*Arg` | `b.root` / `*Arg2(..., .{ .prefix = ... })` | Changed in 0.17 |
 | `std.mem.page_size` | `std.heap.pageSize()` | Compile error |
 | `BufferedWriter` | Buffer provided to `.writer(&buf)` | Compile error |
 | `CountingWriter` | `std.Io.Writer.Discarding` | Compile error |
-| `GenericWriter/Reader` | `std.Io.Writer/Reader` | Deprecated |
-| `std.ArrayList` (managed) | `std.array_list.Managed` | Eventually removed |
+| `GenericWriter/Reader` | `std.Io.Writer/Reader` | Removed in 0.16 |
 | `std.ArrayListUnmanaged` | `std.ArrayList` | Unmanaged is now the default |
 | `std.fifo.LinearFifo` | `std.Io.Reader`/`Writer` patterns | Removed |
 | `std.RingBuffer` | `std.Io.Reader`/`Writer` patterns | Removed |
@@ -311,7 +331,7 @@ std.debug.print("{f}", .{myFormattableType});
 | Detect | Right | Risk |
 |--------|-------|------|
 | `var list: ArrayList(T) = .{}` | `.empty` | Deprecated |
-| `var gpa: DebugAllocator(.{}) = .{}` | `.init` | Deprecated |
+| `var gpa: DebugAllocator(.{}) = .{}` | `SafeAllocator = .init(backing, .{})` | Deprecated |
 | `var map: HashMapUnmanaged(...) = .{}` | `.empty` | Deprecated |
 | `list.append(42)` (old managed API) | `try list.append(allocator, 42)` | Compile error |
 
@@ -325,7 +345,7 @@ var gpa: std.heap.DebugAllocator(.{}) = .{};
 ```zig
 var list: std.ArrayList(u32) = .empty;
 var map: std.AutoHashMapUnmanaged(u32, u32) = .empty;
-var gpa: std.heap.DebugAllocator(.{}) = .init;
+var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
 var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
 ```
 
@@ -518,40 +538,40 @@ fn getInt(v: Value) ?i64 {
 
 **Verify:** Check union field access, ensure tag is verified first.
 
-#### 1.6.8 Unchecked @enumFromInt
+#### 1.6.8 Unchecked @fromBackingInt (or @enumFromInt)
 
-| Detect | `@enumFromInt` without range validation |
-|--------|----------------------------------------|
-| Risk | Runtime panic if invalid |
+| Detect | `@fromBackingInt` / `@enumFromInt` without range validation |
+|--------|-------------------------------------------------------------|
+| Risk | Safety-checked Illegal Behavior / panic if invalid |
 
 **Wrong:**
 ```zig
 fn parseColor(byte: u8) Color {
-    return @enumFromInt(byte);
+    return @fromBackingInt(byte);
 }
 ```
 
 **Right:**
 ```zig
 fn parseColor(byte: u8) ?Color {
-    return std.meta.intToEnum(Color, byte) catch null;
+    return std.enums.fromInt(Color, byte);
 }
 ```
 
-**Verify:** Search for `@enumFromInt`, check for validation.
+**Verify:** Search for `@fromBackingInt` / `@enumFromInt`, check for validation or use `std.enums.fromInt`.
 
 ### 1.7 Memory Safety Violations
 
-#### 1.7.1 Missing DebugAllocator Deinit
+#### 1.7.1 Missing SafeAllocator / DebugAllocator Deinit
 
-| Detect | `DebugAllocator` without `defer.*deinit()` |
-|--------|-------------------------------------------|
+| Detect | `SafeAllocator` (or deprecated `DebugAllocator`) without `defer.*deinit()` |
+|--------|----------------------------------------------------------------------------|
 | Risk | No leak detection in debug builds |
 
 **Wrong:**
 ```zig
 pub fn main() !void {
-    var gpa: std.heap.DebugAllocator(.{}) = .init;
+    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     const allocator = gpa.allocator();
     // Missing gpa.deinit()
 }
@@ -560,13 +580,13 @@ pub fn main() !void {
 **Right:**
 ```zig
 pub fn main() !void {
-    var gpa: std.heap.DebugAllocator(.{}) = .init;
+    var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 }
 ```
 
-**Verify:** Search for `DebugAllocator`, check for `defer.*deinit()`.
+**Verify:** Search for `SafeAllocator` / `DebugAllocator`, check for `defer.*deinit()`.
 
 #### 1.7.2 @ptrCast Size Mismatch
 
@@ -630,7 +650,7 @@ fn fastPath(data: []u8) void {
 **Right:**
 ```zig
 fn fastPath(data: []u8) void {
-    // Use ReleaseFast build mode for controlled optimization
+    // Use fast optimization mode (--release=fast / .fast)
 }
 ```
 
@@ -1025,8 +1045,8 @@ fn process(data: []u8) void {
 **Wrong:**
 ```zig
 fn printFields(comptime T: type) void {
-    for (@typeInfo(T).@"struct".fields) |field| {
-        std.debug.print("{s}\n", .{field.name});  // Error
+    for (@typeInfo(T).@"struct".field_names) |field_name| {
+        std.debug.print("{s}\n", .{field_name});  // Error
     }
 }
 ```
@@ -1034,8 +1054,8 @@ fn printFields(comptime T: type) void {
 **Right:**
 ```zig
 fn printFields(comptime T: type) void {
-    inline for (@typeInfo(T).@"struct".fields) |field| {
-        std.debug.print("{s}\n", .{field.name});
+    inline for (@typeInfo(T).@"struct".field_names) |field_name| {
+        std.debug.print("{s}\n", .{field_name});
     }
 }
 ```
@@ -1214,29 +1234,31 @@ Also applies to payload captures:
 // Right: if (m.target) |*target| { ... }
 ```
 
-### 3.6 errdefer Error Capture for Debugging
+### 3.6 Structured Error Logging Without `errdefer |err|`
 
-| Detect | Complex init/setup function without `errdefer` diagnostics |
-|--------|-----------------------------------------------------------|
-| Risk | Hard to diagnose failures |
+| Detect | Complex init/setup function without error context on failure |
+|--------|--------------------------------------------------------------|
+| Risk | Hard to diagnose failures (`errdefer \|err\|` removed in 0.17) |
 
-In complex initialization functions, use `errdefer |err|` to capture and log the error for debugging context:
+`errdefer |err|` was removed in Zig 0.17.0. Wrap multi-step initialization in an inner helper and capture + log the error at the `catch |err|` boundary:
 
 **Basic:**
 ```zig
-pub fn init(gpa: Allocator, path: []const u8) !Self {
-    const file = std.Io.Dir.cwd().openFile(io, path, .{}) catch |err| return err;
-    // No context if later steps fail
-    ...
+pub fn init(io: std.Io, gpa: Allocator, path: []const u8) !Self {
+    return initInner(io, gpa, path);  // No path context in failure log
 }
 ```
 
 **Better:**
 ```zig
 pub fn init(io: std.Io, gpa: Allocator, path: []const u8) !Self {
-    errdefer |err| {
+    return initInner(io, gpa, path) catch |err| {
         std.log.err("init failed for '{s}': {}", .{ path, err });
-    }
+        return err;
+    };
+}
+
+fn initInner(io: std.Io, gpa: Allocator, path: []const u8) !Self {
     const file = try std.Io.Dir.cwd().openFile(io, path, .{});
     errdefer file.close(io);
     ...
@@ -1304,8 +1326,8 @@ pub fn process(allocator: Allocator) ![]u8 {
 
 **Wrong:**
 ```zig
-fn formatVersion(allocator: Allocator, major: u32, minor: u32) ![]u8 {
-    return std.fmt.allocPrint(allocator, "{d}.{d}", .{ major, minor });
+fn formatVersion(gpa: Allocator, major: u32, minor: u32) ![]u8 {
+    return gpa.print("{d}.{d}", .{ major, minor });
 }
 ```
 
@@ -1340,7 +1362,7 @@ fn isVowel(c: u8) bool {
 ```zig
 fn isVowel(c: u8) bool {
     const table = comptime blk: {
-        var t: [256]bool = .{false} ** 256;
+        var t: [256]bool = @splat(false);
         for ("aeiouAEIOU") |v| t[v] = true;
         break :blk t;
     };
@@ -1402,7 +1424,7 @@ Only suggest for hot loops with measurable impact.
 
 **Allocator:**
 ```zig
-// Wrong: var gpa: std.heap.DebugAllocator(.{}) = .init;
+// Wrong: var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
 // Right: use std.testing.allocator
 ```
 
@@ -1513,4 +1535,5 @@ See also [2.6](#26-type-unsafe-index-usage) for enforcing index safety with dist
 - [patterns.md](patterns.md) - Best practices patterns
 - [std-allocators.md](std-allocators.md) - Allocator selection & naming
 - [style-guide.md](style-guide.md) - Style conventions
-- [upgrade-0.15-to-0.16.md](upgrade-0.15-to-0.16.md) - Migration guide
+- [upgrade-0.16-to-0.17.md](upgrade-0.16-to-0.17.md) - 0.16 → 0.17 (0.17.1) migration guide
+- [upgrade-0.15-to-0.16.md](upgrade-0.15-to-0.16.md) - 0.15 → 0.16 migration guide

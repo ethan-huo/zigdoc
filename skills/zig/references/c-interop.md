@@ -65,16 +65,15 @@ pub fn build(b: *std.Build) void {
 
     const lib = b.addLibrary(.{
         .name = "mylib",
-        .linkage = .static,
+        .linkage = .static, // std.lang.LinkMode
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/lib.zig"),
             .target = target,
             .optimize = optimize,
+            // Link libc if using std.heap.c_allocator
+            .link_libc = true,
         }),
     });
-
-    // Link libc if using std.heap.c_allocator
-    lib.linkLibC();
 
     b.installArtifact(lib);
 
@@ -82,6 +81,8 @@ pub fn build(b: *std.Build) void {
     b.installFile("include/mylib.h", "include/mylib.h");
 }
 ```
+
+> **Calling C from Zig (0.17+):** `@cImport` was **removed** in 0.17.0, and `b.addTranslateC` is deprecated in favor of the external ZSF `translate-c` package (`zig fetch --save git+https://codeberg.org/ziglang/translate-c#zig-0.17.x`, then `@import("translate_c").Translator.init(...)`). See [Upgrade Guide 0.16 → 0.17](upgrade-0.16-to-0.17.md#11-cimport-removed-c-translation-moved-to-external-package).
 
 **include/mylib.h:**
 ```c
@@ -273,15 +274,15 @@ export fn get_status() Status {
 ```zig
 const lib = b.addLibrary(.{
     .name = "mylib",
-    .linkage = .static,  // Creates libmylib.a
+    .linkage = .static,  // Creates libmylib.a (std.lang.LinkMode)
     .root_module = b.createModule(.{
         .root_source_file = b.path("src/lib.zig"),
         .target = target,
         .optimize = optimize,
+        .link_libc = true,  // If using c_allocator or libc functions
     }),
 });
 
-lib.linkLibC();  // If using c_allocator or libc functions
 b.installArtifact(lib);
 ```
 
@@ -295,11 +296,11 @@ const lib = b.addLibrary(.{
         .root_source_file = b.path("src/lib.zig"),
         .target = target,
         .optimize = optimize,
+        .link_libc = true,
     }),
     .version = .{ .major = 1, .minor = 0, .patch = 0 },
 });
 
-lib.linkLibC();
 b.installArtifact(lib);
 ```
 
@@ -320,7 +321,7 @@ const lib = b.addLibrary(.{
     .root_module = b.createModule(.{
         .root_source_file = b.path("src/lib.zig"),
         .target = mac_arm,
-        .optimize = .ReleaseFast,
+        .optimize = .fast,
     }),
 });
 ```
@@ -346,7 +347,7 @@ for (targets) |t| {
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/lib.zig"),
             .target = resolved,
-            .optimize = .ReleaseFast,
+            .optimize = .fast,
         }),
     });
     b.installArtifact(lib);
@@ -507,10 +508,10 @@ pub fn build(b: *std.Build) void {
 **Manual lipo usage:**
 ```bash
 # Build each architecture
-zig build -Dtarget=aarch64-macos -Doptimize=ReleaseFast
+zig build -Dtarget=aarch64-macos -Doptimize=fast
 mv zig-out/lib/libmylib.a libmylib-arm64.a
 
-zig build -Dtarget=x86_64-macos -Doptimize=ReleaseFast
+zig build -Dtarget=x86_64-macos -Doptimize=fast
 mv zig-out/lib/libmylib.a libmylib-x86_64.a
 
 # Combine into universal binary
@@ -671,34 +672,41 @@ See [Swift.org: Improving the Usability of C APIs](https://www.swift.org/documen
 
 ### Opaque Pointers
 
-Hide implementation details from C consumers:
+Hide implementation details from C consumers (declare distinct opaque handle types with `opaque {}` in Zig `export fn` signatures so `typedef struct Foo Foo;` cannot accidentally mix types):
 
 ```zig
 const std = @import("std");
 
+pub const HandleOpaque = opaque {};
+
 const InternalState = struct {
     allocator: std.mem.Allocator,
-    data: std.ArrayList(u8),
-    // Complex internal state...
+    data: std.ArrayList(u8) = .empty,
+
+    fn toOpaque(self: *InternalState) *HandleOpaque {
+        return @ptrCast(@alignCast(self));
+    }
+    fn fromOpaque(h: *HandleOpaque) *InternalState {
+        return @ptrCast(@alignCast(h));
+    }
 };
 
 // C sees: typedef struct handle handle_t;
-// (opaque, can't access fields)
+// (opaque, type-checked in C/Swift, can't access fields)
 
-export fn handle_create() ?*InternalState {
+export fn handle_create() ?*HandleOpaque {
     const allocator = std.heap.c_allocator;
     const state = allocator.create(InternalState) catch return null;
-    state.* = .{
-        .allocator = allocator,
-        .data = std.ArrayList(u8).init(allocator),
-    };
-    return state;
+    state.* = .{ .allocator = allocator };
+    return state.toOpaque();
 }
 
-export fn handle_destroy(h: ?*InternalState) void {
-    if (h) |state| {
-        state.data.deinit();
-        state.allocator.destroy(state);
+export fn handle_destroy(h: ?*HandleOpaque) void {
+    if (h) |ptr| {
+        const state = InternalState.fromOpaque(ptr);
+        const alloc = state.allocator;
+        state.data.deinit(alloc);
+        alloc.destroy(state);
     }
 }
 ```
@@ -816,23 +824,24 @@ export fn free_string(s: ?[*:0]u8) void {
 
 ### Thread Safety
 
-For thread-safe libraries, use atomics or mutexes:
+For thread-safe C ABI libraries, prefer immutable frozen handles + caller-owned scratch objects (lock-free across reader threads). When shared mutable state does require synchronization, use atomics or `std.Io.Mutex` (`std.Thread.Mutex` was removed in 0.16; note `std.builtin.os.tag` is now `builtin.target.os.tag` in 0.17):
 
 ```zig
 const std = @import("std");
 
-var global_mutex: std.Thread.Mutex = .{};
+var global_mutex: std.Io.Mutex = .init;
 var shared_value: c_int = 0;
 
 export fn thread_safe_increment() c_int {
-    global_mutex.lock();
-    defer global_mutex.unlock();
+    const io = std.Io.Threaded.global_single_threaded.io();
+    global_mutex.lockUncancelable(io);
+    defer global_mutex.unlock(io);
 
     shared_value += 1;
     return shared_value;
 }
 
-// Or use atomics for simple cases
+// Or use atomics for lock-free counters (no Io instance needed)
 var atomic_counter: std.atomic.Value(c_int) = .init(0);
 
 export fn atomic_increment() c_int {

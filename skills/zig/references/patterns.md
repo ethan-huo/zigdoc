@@ -1,6 +1,6 @@
 # Zig Patterns Reference
 
-Comprehensive patterns for writing idiomatic Zig code. This reference contains best practices extracted from the Zig standard library (0.16.x) and established community idioms.
+Comprehensive patterns for writing idiomatic Zig code. This reference contains best practices extracted from the Zig standard library (0.17.x) and established community idioms.
 
 ## Table of Contents
 
@@ -63,9 +63,9 @@ Comprehensive patterns for writing idiomatic Zig code. This reference contains b
 
 #### Allocator Setup
 ```zig
-// Debug allocator (development - detects leaks, use-after-free)
-// Note: GeneralPurposeAllocator is now an alias for DebugAllocator
-var gpa: std.heap.DebugAllocator(.{}) = .init;
+// Safe allocator (development - detects leaks, races, canary mismatches)
+// Replaces deprecated DebugAllocator / GeneralPurposeAllocator in 0.17
+var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
 defer _ = gpa.deinit();
 const allocator = gpa.allocator();
 
@@ -97,7 +97,7 @@ defer allocator.free(copy);
 
 ### File I/O
 
-All file I/O requires an `io` parameter in 0.16. Use `zigdoc std.Io.Dir` and `zigdoc std.Io.File` for API details.
+All file I/O requires an `io` parameter in 0.16+. Use `zigdoc std.Io.Dir` and `zigdoc std.Io.File` for API details.
 
 #### Reading Files
 ```zig
@@ -250,7 +250,7 @@ b.step("test", "Run tests").dependOn(&run_tests.step);
 
 ## Idiomatic Code Patterns
 
-These patterns are extracted from the Zig standard library (0.16.x) and represent established idioms for writing clean, efficient Zig code.
+These patterns are extracted from the Zig standard library (0.17.x) and represent established idioms for writing clean, efficient Zig code.
 
 ### I. Syntax Patterns
 
@@ -718,7 +718,7 @@ const Version = struct {
     pre: ?[]const u8 = null,
     build: ?[]const u8 = null,
 
-    // 0.16 signature: takes *std.Io.Writer, returns std.Io.Writer.Error!void
+    // 0.16+ signature: takes *std.Io.Writer, returns std.Io.Writer.Error!void
     pub fn format(self: Version, w: *std.Io.Writer) std.Io.Writer.Error!void {
         try w.print("{d}.{d}.{d}", .{ self.major, self.minor, self.patch });
         if (self.pre) |pre| try w.print("-{s}", .{pre});
@@ -776,7 +776,7 @@ pub fn ArrayHashMap(comptime T: type) type {
 Select platform-specific implementations at compile time.
 
 ```zig
-const native_os = builtin.os.tag;
+const native_os = builtin.target.os.tag;
 const use_libc = builtin.link_libc;
 
 /// A libc-compatible API layer.
@@ -834,7 +834,7 @@ fn getNum(u: U) u32 {
         // Generates separate code paths at compile time
         inline else => |num, tag| {
             if (tag == .b) {
-                return @intFromFloat(num);
+                return @trunc(num);
             }
             return num;
         },
@@ -930,8 +930,8 @@ const section = getSection(section_index);
 
 **Converting to/from the underlying integer:**
 ```zig
-const index: SectionIndex = @enumFromInt(42);
-const raw: u32 = @intFromEnum(index);
+const index: SectionIndex = @fromBackingInt(42);
+const raw: u32 = @backingInt(index);
 ```
 
 **Optional variants** - use a sentinel value for null representation:
@@ -943,7 +943,7 @@ const OptionalFunctionIndex = enum(u32) {
 
     pub fn unwrap(self: OptionalFunctionIndex) ?FunctionIndex {
         if (self == .none) return null;
-        return @enumFromInt(@intFromEnum(self));
+        return @fromBackingInt(@backingInt(self));
     }
 };
 
@@ -952,7 +952,7 @@ const FunctionIndex = enum(u32) {
     _,
 
     pub fn toOptional(self: FunctionIndex) OptionalFunctionIndex {
-        const result: OptionalFunctionIndex = @enumFromInt(@intFromEnum(self));
+        const result: OptionalFunctionIndex = @fromBackingInt(@backingInt(self));
         std.debug.assert(result != .none);
         return result;
     }
@@ -972,7 +972,7 @@ const Parent = enum(u8) {
     fn unwrap(self: @This()) ?NodeIndex {
         return switch (self) {
             .unused, .none => null,
-            _ => @enumFromInt(@intFromEnum(self)),
+            _ => @fromBackingInt(@backingInt(self)),
         };
     }
 };
@@ -1037,19 +1037,19 @@ pub const Tree = struct {
 
         pub fn unwrap(self: OptionalNode) ?Node {
             if (self == .none) return null;
-            return @enumFromInt(@intFromEnum(self));
+            return @fromBackingInt(@backingInt(self));
         }
     };
 
     /// Access node data by index.
     pub fn get(self: *const Tree, node: Node) Node.Data {
-        return self.nodes.get(@intFromEnum(node));
+        return self.nodes.get(@backingInt(node));
     }
 
     /// Get mutable pointer to node data.
     pub fn getPtr(self: *Tree, node: Node) *Node.Data {
         const slice = self.nodes.slice();
-        return &slice.items(.tag)[@intFromEnum(node)];
+        return &slice.items(.tag)[@backingInt(node)];
     }
 };
 ```
@@ -1075,13 +1075,13 @@ pub const Node = enum(u32) {
         /// Get the node at offset `i` within this range.
         pub fn at(r: Range, i: u32) Node {
             std.debug.assert(i < r.len);
-            return @enumFromInt(@intFromEnum(r.start) + i);
+            return @fromBackingInt(@backingInt(r.start) + i);
         }
 
         /// Iterate over all nodes in range.
         pub fn slice(r: Range) []const Node {
             // Note: requires nodes stored contiguously
-            return @ptrCast(@as([*]const u32, @ptrFromInt(@intFromEnum(r.start)))[0..r.len]);
+            return @ptrCast(@as([*]const u32, @ptrFromInt(@backingInt(r.start)))[0..r.len]);
         }
     };
 };
@@ -1103,25 +1103,25 @@ When individual node deletion is needed, maintain a freelist stack:
 
 ```zig
 pub const NodePool = struct {
-    nodes: std.ArrayListUnmanaged(Node.Data),
+    nodes: std.ArrayList(Node.Data) = .empty,
     /// Head of freelist, or none if no free slots.
     free_head: OptionalNode = .none,
 
-    pub fn alloc(self: *NodePool) !Node {
+    pub fn alloc(self: *NodePool, gpa: Allocator) !Node {
         if (self.free_head.unwrap()) |free| {
             // Reuse freed slot
-            self.free_head = self.nodes.items[@intFromEnum(free)].next_free;
+            self.free_head = self.nodes.items[@backingInt(free)].next_free;
             return free;
         }
         // Allocate new slot
-        const index: Node = @enumFromInt(self.nodes.items.len);
-        try self.nodes.append(undefined);
+        const index: Node = @fromBackingInt(@as(u32, @intCast(self.nodes.items.len)));
+        try self.nodes.append(gpa, undefined);
         return index;
     }
 
     pub fn free(self: *NodePool, node: Node) void {
         // Push onto freelist
-        self.nodes.items[@intFromEnum(node)].next_free = self.free_head;
+        self.nodes.items[@backingInt(node)].next_free = self.free_head;
         self.free_head = node.toOptional();
     }
 };
@@ -1329,7 +1329,7 @@ pub fn internString(state: *State, gpa: Allocator, bytes: []const u8) !String {
     });
     if (gop.found_existing) return gop.key_ptr.*;
 
-    const new_off: String = @enumFromInt(state.string_bytes.items.len);
+    const new_off: String = @fromBackingInt(@as(u32, @intCast(state.string_bytes.items.len)));
     state.string_bytes.appendSliceAssumeCapacity(bytes);
     state.string_bytes.appendAssumeCapacity(0);
     gop.key_ptr.* = new_off;

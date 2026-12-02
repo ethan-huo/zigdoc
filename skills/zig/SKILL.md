@@ -1,13 +1,45 @@
 ---
 name: zig
-description: Up-to-date Zig programming language patterns for version 0.16.x. Use when writing, reviewing, or debugging Zig code, working with build.zig and build.zig.zon files, or using comptime metaprogramming. Critical for avoiding outdated patterns from training data - especially the std.Io interface (all I/O requires Io parameter), "Juicy Main" (std.process.Init), structured concurrency (io.async/io.concurrent/Group/Queue/Select/Batch with error.Canceled), @Type replacement (@Int/@Struct/@Union/@Enum), @cImport deprecation (use addTranslateC), fs.Dir/File migration to std.Io.Dir/File, process API redesign (spawn/run/replace), sync primitives migration (Thread.Mutex→Io.Mutex etc), mem.indexOf→find, container initialization (.empty/.init), fuzzer Smith interface, and removed features (async/await, usingnamespace, @intFromFloat, Thread.Pool, std.once, fs.getAppDataDir, posix mid-level wrappers).
+description: Up-to-date Zig programming language patterns for version 0.17.x (0.17.1). Use when writing, reviewing, or debugging Zig code, working with build.zig and build.zig.zon files, or using comptime metaprogramming. Critical for avoiding outdated patterns from training data — including 0.17 changes (@cImport removed and b.addTranslateC deprecated in favor of external translate-c package, errdefer |err| capture and ** array multiplication removed, b.args removed for addPassthruArgs(), @backingInt/@fromBackingInt, @hasDecl pub-only, @bitCast logical bit representation & no extern struct/union, std.builtin→std.lang with SoA Type and lowercase std.lang.Optimize tags, SafeAllocator/BufferFirstAllocator, Allocator.print, std.zon.parse options struct, std.mem.containsAtLeastScalar argument swap, ArrayList.last) as well as 0.16 foundations (std.Io interface, Juicy Main std.process.Init, io.async/Group/Queue/Select/Batch, fs/process/sync migrations).
 ---
 
-# Zig Language Reference (v0.16.0)
+# Zig Language Reference (v0.17.1)
 
-Zig evolves rapidly. Training data contains outdated patterns that cause compilation errors. This skill documents breaking changes and correct modern patterns.
+Zig evolves rapidly. Training data contains outdated patterns that cause compilation errors. This skill documents breaking changes and correct modern patterns for **Zig 0.17.1**.
 
-See **[Upgrade Guide: 0.15 → 0.16](references/upgrade-0.15-to-0.16.md)** for comprehensive migration steps.
+See **[Upgrade Guide: 0.16 → 0.17](references/upgrade-0.16-to-0.17.md)** for 0.17 migration steps (and **[Upgrade Guide: 0.15 → 0.16](references/upgrade-0.15-to-0.16.md)** if jumping from 0.15).
+
+## Critical: Zig 0.17 Changes (0.17.0 / 0.17.1)
+
+| Legacy (0.16 and earlier) | Modern (0.17.x) | Status |
+|---|---|---|
+| `@cImport(...)` | External `translate-c` package (`zig fetch --save`) | **Removed** (0.17.0) |
+| `b.addTranslateC(...)` | `@import("translate_c").Translator.init(...)` | **Deprecated** |
+| `errdefer \|err\| { ... }` | Split inner helper fn + `catch \|err\| { ... }` | **Removed** (0.17.0) |
+| `[1]u8{0} ** N` | `[N]u8 = @splat(0)` | **Removed** (0.17.0) |
+| `void{}` / `i0` | `{}` / `u0` | **Removed** (0.17.0) |
+| `if (b.args) \|args\| run.addArgs(args)` | `run.addPassthruArgs()` | **Removed** (0.17.0) |
+| `b.build_root` / `LazyPath.basename` / `getDisplayName` | `b.root` / removed / `"{f}"` | Breaking (0.17.0) |
+| `run.addPrefixed*Arg(...)` | `run.add*Arg2(..., .{ .prefix = ... })` | Deprecated |
+| `b.findProgram` (poisons configure cache) | `b.findProgramLazy` | Prefer lazy |
+| `@intFromEnum` / `@enumFromInt` | `@backingInt` / `@fromBackingInt` (`std.meta.BackingInt`) | Deprecated |
+| `@bitCast(extern_struct)` / byte-level array bitCast | Logical bits only; use `@ptrCast` for `extern struct`/`union` | Audit arrays/vectors |
+| `@hasDecl(T, name)` same-file private decls | Returns `true` **only for `pub` decls** | Silent behavior change |
+| `std.builtin.*` / `info.@"struct".fields` | `std.lang.*` / SoA (`field_names`, `field_types`, `field_attrs`) | Deprecated / Breaking |
+| `OptimizeMode.Debug` / `.ReleaseFast` | `std.lang.Optimize.debug` / `.fast` (`.safe`, `.small`) | Breaking (`==`/`!=`) |
+| `builtin.cpu` / `os` / `abi` / `object_format` | `builtin.target.cpu` / `os` / `abi` / `ofmt` | Deprecated |
+| `std.heap.DebugAllocator` / `Check` | `std.heap.SafeAllocator` (fixed arm64 deadlock in 0.17.1) | Deprecated |
+| `std.heap.StackFallbackAllocator` / `stackFallback` | `std.heap.BufferFirstAllocator.init(&buf, gpa)` | **Removed** (0.17.0) |
+| `std.fmt.allocPrint(alloc, ...)` | `alloc.print(...)` / `alloc.printSentinel(...)` | Moved |
+| `list.getLast()` / `getLastOrNull()` | `list.last().?` / `list.last()` (+ `lastPtr()`) | Deprecated |
+| `std.bit_set.*BitSet` / `.initEmpty()` | `std.bit_set.{Integer,Array,Static,Dynamic}` / `.empty` | Renamed / **Removed** |
+| `std.zon.parse.fromSliceAlloc` | `std.zon.parse.fromSlice(T, .{ .gpa = ..., .arena = ..., .source = ... })` | Reworked |
+| `std.mem.containsAtLeastScalar(T, s, min, elem)` | `std.mem.containsAtLeastScalar(T, s, elem, min)` | **SILENT FOOTGUN** |
+
+Also watch out in 0.17:
+- `ArrayList.toOwnedSlice(gpa)` transfers slice ownership and resets `.items.len = 0` — always capture its return value rather than reading `list.items` afterward.
+- `slice.*` and `*const [N]T` coercion now work on `comptime`-length slices.
+- `@divCeil(a, b)` and `@SpirvType(opts)` are new builtins; `std.lang.Optimize.runtimeSafety` is preferred over `std.debug.runtime_safety`.
 
 ## Critical: std.Io Interface (0.16.0)
 
@@ -144,16 +176,22 @@ const x: u8 = @trunc(value);   // truncate toward zero
 const y: u8 = @round(value);   // round to nearest
 ```
 
-### `@cImport` - DEPRECATED (0.16.0)
-Move to build system:
+### `@cImport` - REMOVED (0.17.0)
+`@cImport` (deprecated in 0.16) is removed in 0.17.0, and `b.addTranslateC` is deprecated in favor of the official external ZSF `translate-c` package:
 ```zig
-// build.zig
-const translate_c = b.addTranslateC(.{
-    .root_source_file = b.path("src/c.h"),
+// Fetch once: zig fetch --save git+https://codeberg.org/ziglang/translate-c#zig-0.17.x
+
+// build.zig (0.17+)
+const Translator = @import("translate_c").Translator;
+
+const translate_c = b.dependency("translate_c", .{});
+const translator: Translator = .init(translate_c, .{
+    .c_source_file = b.path("src/c.h"),
     .target = target,
     .optimize = optimize,
+    .link_system_libs = &.{.{ .name = "mylib" }},
 });
-exe.root_module.addImport("c", translate_c.createModule());
+exe.root_module.addImport("c", translator.mod);
 
 // source
 const c = @import("c");
@@ -225,23 +263,29 @@ b.addExecutable(.{
 });
 ```
 
-### C translation (0.16.0)
+### C translation & passthrough args (0.17.0)
 ```zig
-const translate_c = b.addTranslateC(.{
-    .root_source_file = b.path("src/c.h"),
+const Translator = @import("translate_c").Translator;
+
+const translate_c = b.dependency("translate_c", .{});
+const translator: Translator = .init(translate_c, .{
+    .c_source_file = b.path("src/c.h"),
     .target = target,
     .optimize = optimize,
+    .link_system_libs = &.{.{ .name = "mylib" }},
 });
-translate_c.linkSystemLibrary("mylib", .{});
-exe.root_module.addImport("c", translate_c.createModule());
+exe.root_module.addImport("c", translator.mod);
+
+const run_cmd = b.addRunArtifact(exe);
+run_cmd.addPassthruArgs(); // replaces removed `if (b.args)`
 ```
 
-### Package management changes (0.16.0)
-- Packages fetched to **project-local `zig-pkg/`** (not global cache)
-- `build.zig.zon` **fingerprint field required**
-- `zig build --fork=[path]` for local package overrides
-- `--test-timeout 500ms` for unit test timeouts
-- `--error-style minimal` replaces `--prominent-compile-errors`
+### Build system & package management changes (0.16–0.17)
+- Configurer/Maker process split with binary cache (`zig cache-cat`, `--print-configuration`, `--listen=-` Build Server Protocol; custom build runner removed)
+- Configure cache poisoning: use `b.findProgramLazy` instead of `b.findProgram`, or declare `b.dependOnFileContents` / `b.dependOnDirectoryContents`
+- `b.build_root` → `b.root`; `b.pathList(&.{ ... })` for `Fmt` paths; `Step.Options.addOptionPathDirectory`; `Run` `*Arg2` replaces `addPrefixed*Arg`
+- `zig fetch` writes to global cache only unless `--save` is passed; `--pkg-path` / `ZIG_LOCAL_PKG_DIR` override local package dir (`zig build` still populates local `zig-pkg/`)
+- `build.zig.zon` **fingerprint field required**; `zig build --fork=[path]` for local overrides; `--error-style minimal` replaces `--prominent-compile-errors`
 
 See **[std.Build reference](references/std-build.md)** for complete build system documentation.
 
@@ -252,13 +296,15 @@ See **[std.Build reference](references/std-build.md)** for complete build system
 ```zig
 var list: std.ArrayList(u32) = .empty;
 var map: std.AutoHashMapUnmanaged(u32, u32) = .empty;
-var gpa: std.heap.DebugAllocator(.{}) = .init;
+var gpa: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
 var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
 ```
 
-### Naming Changes (0.15+)
-- **`std.ArrayListUnmanaged` → `std.ArrayList`** (Unmanaged is now default)
-- **`std.heap.GeneralPurposeAllocator` → `std.heap.DebugAllocator`**
+### Naming Changes (0.15–0.17)
+- **`std.ArrayListUnmanaged` → `std.ArrayList`** (Unmanaged is now default; `last()`/`lastPtr()` replace `getLastOrNull()`/`getLast()` in 0.17)
+- **`std.heap.GeneralPurposeAllocator` → `DebugAllocator` → `SafeAllocator`** (0.17; use `.init(backing, .{})`)
+- **`std.heap.StackFallbackAllocator` → `std.heap.BufferFirstAllocator`** (0.17)
+- **`std.bit_set.*BitSet` → `std.bit_set.{Integer,Array,Static,Dynamic}`** with `.empty`/`.full` (0.17)
 
 ### Container Renames (0.16.0)
 - `ArrayHashMap`/`AutoArrayHashMap`/`StringArrayHashMap` — **removed**
@@ -337,11 +383,17 @@ state: switch (initial) {
 | `returning address of expired local variable` | Heap-allocate or accept caller buffer |
 | `@Type` deprecated / removed | Use `@Int`, `@Struct`, `@Union`, `@Enum`, `@Pointer`, `@Fn`, `@Tuple` |
 | `@intFromFloat` deprecated | Use `@trunc` (or `@round`, `@floor`, `@ceil`) |
-| `@cImport` deprecated | Move to `b.addTranslateC()` in build.zig |
-| `ambiguous format string` | Use `{f}` for format methods |
+| `@cImport` removed / `addTranslateC` deprecated | Use external `translate-c` package (`Translator.init(...)`) |
+| `errdefer \|err\|` syntax error | Split into inner fn + `catch \|err\|` |
+| `invalid operands to binary expression` on `**` | Use `@splat(val)` with typed array target |
+| `no field 'args' in struct 'Build'` | Use `run_cmd.addPassthruArgs()` |
+| `no field 'fields' in 'std.lang.Type.Struct'` | Use SoA `field_names`, `field_types`, `field_attrs` |
+| `ambiguous format string` | Use `{f}` for format methods (`"{qf}"` for quoted) |
 | `use of undefined value` | Arithmetic on `undefined` is now illegal |
 | `unable to export type` (implicit backing) | Add explicit backing type: `enum(u8)`, `packed struct(u8)` |
 | `pointers not allowed in packed struct` | Use `usize` + `@ptrFromInt`/`@intFromPtr` |
+| `cannot @bitCast from extern struct` | Use `@ptrCast(&bytes)` or `extern union` |
+| `@hasDecl` false for private same-file decl | Make decl `pub`; `@hasDecl` is `pub`-only in 0.17 |
 | `std.Thread.Pool` not found | Use `std.Io.Group` / `io.async` |
 | `std.fs.Dir` / `std.fs.File` | Use `std.Io.Dir` / `std.Io.File` |
 | `std.io.getStdOut` | Use `std.Io.File.stdout()` |
@@ -357,34 +409,26 @@ state: switch (initial) {
 | `std.fmt.Formatter` | Renamed to `std.fmt.Alt` |
 | `FileTooBig` from readFileAlloc | Now `StreamTooLong`; param order changed |
 
-## New APIs in 0.16 (Not in Training Data)
+## New APIs in 0.16 & 0.17 (Not in Training Data)
 
-These APIs **did not exist before 0.16** — agents cannot know about them from training data.
+These APIs are **post-0.15** (0.16–0.17) — agents often get them wrong from older training data.
 
-| API | Purpose |
-|-----|---------|
-| `std.Io` | All I/O now goes through this interface — see above |
-| `std.process.Init` | "Juicy Main" — pre-initialized gpa, io, arena, environ_map |
-| `io.async` / `io.concurrent` | Structured concurrency (replaces async/await keywords) |
-| `std.Io.Group` | Manage many concurrent tasks with shared lifetime |
-| `std.Io.Queue(T)` | MPMC thread-safe queue with suspend/resume |
-| `std.Io.Select` | Wait for first of multiple tasks to complete |
-| `std.Io.Batch` | Low-level operation concurrency (FileRead/WriteStreaming, NetReceive) |
-| `std.Io.Dir.walkSelectively` | Filtered recursive walk — skip directories without open/close overhead |
-| `std.Io.Dir.createFileAtomic` | Atomic file writes (O_TMPFILE on Linux) with `.replace(io)` or `.link(io)` |
-| `std.Io.File.MemoryMap` | Memory-mapped file I/O with explicit sync points |
-| `std.Random.IoSource` | RNG via Io: `.{ .io = io }` then `.interface()` |
-| `io.randomSecure(&buf)` | Crypto-secure entropy (always syscall, no process state) |
-| `std.process.spawn(io, .{})` | New child process API (replaces `Child.init` + `.spawn()`) |
-| `std.process.replace(io, .{})` | Replace process image (replaces `execv`) |
-| `std.compress.flate` | Deflate **compression** added (was decompression-only) |
-| `std.testing.Smith` | Fuzzer input interface: `.value(T)`, `.eos()`, `.bytes()`, `.slice()` |
-| `std.mem.cut*` | `cut`, `cutPrefix`, `cutSuffix`, `cutScalar`, `cutLast`, `cutLastScalar` |
-| `std.debug.captureCurrentStackTrace` | Reworked debug API with `StackUnwindOptions` |
-| `std.Io.Dir.hardLink` | Hard link creation; `File.NLink` for link count |
-| `std.process.lockMemory` | Memory locking with type-safe flags (was `posix.mlock`) |
-| `std.crypto` | AES-SIV, AES-GCM-SIV (nonce-reuse resistant), Ascon family (NIST SP 800-232) |
-| `std.Io.Clock` / `Duration` / `Timeout` | Type-safe time units |
+| API | Purpose | Version |
+|-----|---------|---------|
+| `std.heap.SafeAllocator` / `BufferFirstAllocator` | Replaces `DebugAllocator` and removed `StackFallbackAllocator` | 0.17 |
+| `@backingInt` / `@fromBackingInt` / `std.meta.BackingInt` | Replaces deprecated `@intFromEnum` / `@enumFromInt`; supports tagged unions | 0.17 |
+| `@divCeil` / `@SpirvType` | Ceil integer division builtin; first-class SPIR-V types | 0.17 |
+| `std.lang` (`Type` SoA, `Optimize`) | Replaces `std.builtin` (`field_names`/`field_types`, `.debug`/`.safe`/`.fast`/`.small`) | 0.17 |
+| `Allocator.print` / `printSentinel` | Moved from `std.fmt.allocPrint*` | 0.17 |
+| `run.addPassthruArgs()` / `b.findProgramLazy` / `b.pathList` | Configurer/Maker split build APIs without cache poisoning | 0.17 |
+| `std.zon.parse.fromSlice` / `updateFromSlice` | Arena+diag options struct parser & layered config updates | 0.17 |
+| `std.Io` / `std.process.Init` | All I/O takes `io`; Juicy Main pre-initializes `gpa`, `io`, `arena`, `environ_map` | 0.16 |
+| `io.async` / `io.concurrent` / `Group` / `Queue` / `Select` / `Batch` | Structured concurrency (replaces async/await & `Thread.Pool`) | 0.16 |
+| `std.Io.Dir.walkSelectively` / `createFileAtomic` | Filtered directory walk & atomic file replacement | 0.16 |
+| `std.Io.File.MemoryMap` / `std.Random.IoSource` / `io.randomSecure` | Mapped file I/O and Io-backed RNG | 0.16 |
+| `std.process.spawn` / `replace` / `lockMemory` | Redesigned child process & memory locking APIs | 0.16 |
+| `std.testing.Smith` | Fuzzer input interface: `.value(T)`, `.eos()`, `.bytes()`, `.slice()` | 0.16 |
+| `std.mem.cut*` / `std.compress.flate` | Slicing helpers; deflate compression & decompression | 0.16 |
 
 ### Io Implementations
 
@@ -414,19 +458,20 @@ The references below cover what zigdoc cannot: language semantics, patterns, pit
 
 ### Language
 - **[Language Basics](references/language.md)** — types, control flow, error handling, optionals, structs, enums, unions, pointers, slices, comptime
-- **[Built-in Functions](references/builtins.md)** — all `@` builtins including type creators (`@Int`, `@Struct`, `@Union`, `@Enum`, `@Pointer`, `@Fn`, `@Tuple`)
-- **[Comptime](references/comptime.md)** — type reflection, type creation (0.16: `@Type` removed), loop variants, branch elimination
+- **[Built-in Functions](references/builtins.md)** — all `@` builtins including type constructors, `@backingInt`/`@fromBackingInt`, `@divCeil`, `@SpirvType`
+- **[Comptime](references/comptime.md)** — SoA type reflection (`std.lang.Type`), type creation, `@hasDecl` visibility, loop variants, branch elimination
 - **[Style Guide](references/style-guide.md)** — naming conventions, `zig fmt`, doc comments
 
 ### Patterns & Review
 - **[Zig Patterns](references/patterns.md)** — **Load when writing new code.** Idioms for memory, I/O, closures, generics, polymorphism, safety, performance
-- **[Code Review](references/code-review.md)** — **Load when reviewing code.** Confidence-ranked checklist: always-flag vs suggest. Includes 0.14/0.15/0.16 migration examples
-- **[Memory Management](references/memory-management.md)** — ownership rules, arena patterns, dangling pointer pitfalls, iterator invalidation, defer/errdefer, HashMap memory, C FFI boundaries, leak detection
+- **[Code Review](references/code-review.md)** — **Load when reviewing code.** Confidence-ranked checklist: always-flag vs suggest. Includes 0.14–0.17 migration checks
+- **[Memory Management](references/memory-management.md)** — ownership rules, `SafeAllocator`/`BufferFirstAllocator`, arena patterns, dangling pointer pitfalls, defer/errdefer, C FFI boundaries, leak detection
 - **[Allocator Selection](references/std-allocators.md)** — which allocator to choose, naming conventions (gpa/arena/scratch), common compositions
 
 ### Build & Interop
-- **[std.Build](references/std-build.md)** — build.zig, modules, dependencies, build.zig.zon, steps, options, C/C++ integration
-- **[C Interop](references/c-interop.md)** — `export fn`, static/dynamic libs, headers, XCFramework. In 0.16: `@cImport` deprecated → `addTranslateC`
+- **[std.Build](references/std-build.md)** — build.zig, Configurer/Maker cache purity, modules, dependencies, build.zig.zon, steps, options, C/C++ integration
+- **[C Interop](references/c-interop.md)** — `export fn`, static/dynamic libs, headers, XCFramework, external `translate-c` package in 0.17
 
 ### Migration
-- **[Upgrade 0.15 → 0.16](references/upgrade-0.15-to-0.16.md)** — **Load when upgrading.** std.Io interface, Juicy Main, concurrency/cancelation, fs→Io migration, process API, container renames, @Type→builtins, fuzzer Smith, build system changes, full checklist
+- **[Upgrade 0.16 → 0.17](references/upgrade-0.16-to-0.17.md)** — **Load when upgrading to 0.17.1.** External `translate-c`, `errdefer |err|` & `**` removal, `addPassthruArgs()`, `SafeAllocator`, `BufferFirstAllocator`, SoA `std.lang.Type`, `std.lang.Optimize`, `@bitCast`/`@hasDecl`/`containsAtLeastScalar` pitfalls
+- **[Upgrade 0.15 → 0.16](references/upgrade-0.15-to-0.16.md)** — std.Io interface, Juicy Main, concurrency/cancelation, fs→Io migration, process API, container renames, @Type→builtins, fuzzer Smith
