@@ -3,6 +3,7 @@
 Zig can export C-compatible APIs for use from any language that supports the C ABI: Swift, Objective-C, Python, Ruby, Rust, etc. This enables architectures like Ghostty (93% Zig business logic + 4% platform-native GUI).
 
 ## Table of Contents
+
 - [Quick Start](#quick-start)
 - [Exporting Functions](#exporting-functions)
 - [C-Compatible Types](#c-compatible-types)
@@ -17,6 +18,7 @@ Zig can export C-compatible APIs for use from any language that supports the C A
 Minimal C-compatible library:
 
 **src/lib.zig:**
+
 ```zig
 const std = @import("std");
 
@@ -56,6 +58,7 @@ export fn mylib_set_value(v: c_int) void {
 ```
 
 **build.zig:**
+
 ```zig
 const std = @import("std");
 
@@ -84,6 +87,7 @@ pub fn build(b: *std.Build) void {
 ```
 
 **include/mylib.h:**
+
 ```c
 #ifndef MYLIB_H
 #define MYLIB_H
@@ -118,6 +122,7 @@ export fn add(a: c_int, b: c_int) c_int {
 ```
 
 Equivalent to:
+
 ```zig
 fn add(a: c_int, b: c_int) callconv(.c) c_int {
     return a + b;
@@ -157,6 +162,7 @@ fn internalCallback(data: ?*anyopaque) callconv(.c) void {
 Exported function signatures are limited to C-compatible constructs:
 
 **Allowed:**
+
 - C integer types: `c_int`, `c_uint`, `c_long`, `c_ulong`, `c_char`, etc.
 - Fixed-width integers matching C: `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`
 - Floating point: `f32` (`float`), `f64` (`double`)
@@ -166,6 +172,7 @@ Exported function signatures are limited to C-compatible constructs:
 - `usize`, `isize` (map to `size_t`, `ptrdiff_t`)
 
 **Not allowed in signatures:**
+
 - Comptime parameters
 - Generic types (`anytype`)
 - Zig error unions (`!T`)
@@ -193,34 +200,34 @@ export fn process(data: [*]const u8, len: usize) c_int {
 
 ### Integer Type Mapping
 
-| Zig Type | C Type | Notes |
-|----------|--------|-------|
-| `c_char` | `char` | Signed or unsigned (platform-dependent) |
-| `c_short` | `short` | |
-| `c_int` | `int` | |
-| `c_long` | `long` | 32-bit on Windows, 64-bit elsewhere |
-| `c_longlong` | `long long` | |
-| `c_uchar` | `unsigned char` | |
-| `c_ushort` | `unsigned short` | |
-| `c_uint` | `unsigned int` | |
-| `c_ulong` | `unsigned long` | |
-| `c_ulonglong` | `unsigned long long` | |
-| `usize` | `size_t` | |
-| `isize` | `ptrdiff_t` | |
-| `i8`/`u8` | `int8_t`/`uint8_t` | |
-| `i16`/`u16` | `int16_t`/`uint16_t` | |
-| `i32`/`u32` | `int32_t`/`uint32_t` | |
-| `i64`/`u64` | `int64_t`/`uint64_t` | |
+| Zig Type      | C Type               | Notes                                   |
+| ------------- | -------------------- | --------------------------------------- |
+| `c_char`      | `char`               | Signed or unsigned (platform-dependent) |
+| `c_short`     | `short`              |                                         |
+| `c_int`       | `int`                |                                         |
+| `c_long`      | `long`               | 32-bit on Windows, 64-bit elsewhere     |
+| `c_longlong`  | `long long`          |                                         |
+| `c_uchar`     | `unsigned char`      |                                         |
+| `c_ushort`    | `unsigned short`     |                                         |
+| `c_uint`      | `unsigned int`       |                                         |
+| `c_ulong`     | `unsigned long`      |                                         |
+| `c_ulonglong` | `unsigned long long` |                                         |
+| `usize`       | `size_t`             |                                         |
+| `isize`       | `ptrdiff_t`          |                                         |
+| `i8`/`u8`     | `int8_t`/`uint8_t`   |                                         |
+| `i16`/`u16`   | `int16_t`/`uint16_t` |                                         |
+| `i32`/`u32`   | `int32_t`/`uint32_t` |                                         |
+| `i64`/`u64`   | `int64_t`/`uint64_t` |                                         |
 
 ### Pointer Type Mapping
 
-| Zig Type | C Equivalent | Notes |
-|----------|--------------|-------|
-| `*T` | `T*` | Non-null pointer |
-| `?*T` | `T*` | Nullable pointer |
-| `[*]T` | `T*` | Many-item pointer |
-| `[*c]T` | `T*` | C pointer (nullable, arithmetic allowed) |
-| `*const T` | `const T*` | Const pointer |
+| Zig Type   | C Equivalent | Notes                                    |
+| ---------- | ------------ | ---------------------------------------- |
+| `*T`       | `T*`         | Non-null pointer                         |
+| `?*T`      | `T*`         | Nullable pointer                         |
+| `[*]T`     | `T*`         | Many-item pointer                        |
+| `[*c]T`    | `T*`         | C pointer (nullable, arithmetic allowed) |
+| `*const T` | `const T*`   | Const pointer                            |
 
 ### Extern Structs
 
@@ -460,6 +467,7 @@ export fn mylib_set_callback(
 Build for both architectures and combine with `lipo`:
 
 **build.zig:**
+
 ```zig
 pub fn build(b: *std.Build) void {
     const optimize = b.standardOptimizeOption(.{});
@@ -505,6 +513,7 @@ pub fn build(b: *std.Build) void {
 ```
 
 **Manual lipo usage:**
+
 ```bash
 # Build each architecture
 zig build -Dtarget=aarch64-macos -Doptimize=ReleaseFast
@@ -576,6 +585,7 @@ EOF
 ```
 
 **Using xcodebuild (simpler):**
+
 ```bash
 xcodebuild -create-xcframework \
     -library libmylib.a \
@@ -643,6 +653,7 @@ class MyLibWrapper {
 3. Import module: `import MyLib`
 
 For static libraries without XCFramework:
+
 1. Add library to "Link Binary With Libraries"
 2. Add header path to "Header Search Paths"
 3. Create bridging header if not using module map
@@ -652,17 +663,18 @@ For static libraries without XCFramework:
 For better Swift projection, use API notes (`.apinotes` files):
 
 **MyLib.apinotes:**
+
 ```yaml
 Name: MyLib
 Functions:
   - Name: mylib_create
-    SwiftName: "MyLibContext.create()"
-    NullabilityOfRet: N  # Non-null (returns Optional in Swift)
+    SwiftName: 'MyLibContext.create()'
+    NullabilityOfRet: N # Non-null (returns Optional in Swift)
   - Name: mylib_destroy
-    SwiftName: "MyLibContext.destroy(self:)"
+    SwiftName: 'MyLibContext.destroy(self:)'
   - Name: mylib_get_error
     NullabilityOfRet: N
-    ResultType: "const char * _Nonnull"
+    ResultType: 'const char * _Nonnull'
 ```
 
 See [Swift.org: Improving the Usability of C APIs](https://www.swift.org/documentation/cxx-interop/) for more.
@@ -861,6 +873,7 @@ export fn mylib_version_string() [*:0]const u8 {
 ```
 
 **Header:**
+
 ```c
 extern const int mylib_version_major;
 extern const int mylib_version_minor;

@@ -5,6 +5,7 @@
 Use `zigdoc` to discover current APIs for the Zig standard library and any third-party dependencies before coding.
 
 Examples:
+
 ```bash
 zigdoc std.fs
 zigdoc std.posix.getuid
@@ -14,6 +15,7 @@ zigdoc vaxis.Window
 ## Current Zig Patterns
 
 **ArrayList:**
+
 ```zig
 var list: std.ArrayList(u32) = .empty;
 defer list.deinit(allocator);
@@ -21,6 +23,7 @@ try list.append(allocator, 42);
 ```
 
 **HashMap/StringHashMap (default to unmanaged):**
+
 ```zig
 var map: std.StringHashMapUnmanaged(u32) = .empty;
 defer map.deinit(allocator);
@@ -28,6 +31,7 @@ try map.put(allocator, "key", 42);
 ```
 
 **stdout/stderr writer:**
+
 ```zig
 const io = init.io;
 var buf: [4096]u8 = undefined;
@@ -37,6 +41,7 @@ try writer.interface.print("hello {s}\n", .{"world"});
 ```
 
 **build.zig executable:**
+
 ```zig
 b.addExecutable(.{
     .name = "foo",
@@ -49,6 +54,7 @@ b.addExecutable(.{
 ```
 
 **JSON writing:**
+
 ```zig
 const io = init.io;
 var buf: [4096]u8 = undefined;
@@ -63,6 +69,7 @@ try jw.write(my_struct);
 ```
 
 **Allocating writer:**
+
 ```zig
 var writer: std.Io.Writer.Allocating = .init(allocator);
 defer writer.deinit();

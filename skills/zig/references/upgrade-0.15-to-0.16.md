@@ -42,6 +42,7 @@ pub fn main(init: std.process.Init) !void {
 ```
 
 Three valid `main` signatures:
+
 - `pub fn main() !void` — no args/env access
 - `pub fn main(init: std.process.Init.Minimal) !void` — raw argv + environ
 - `pub fn main(init: std.process.Init) !void` — full: gpa, io, arena, environ_map, preopens
@@ -99,6 +100,7 @@ try group.await(io);
 ```
 
 Also available:
+
 - `Queue(T)` — many producer, many consumer, thread-safe, runtime configurable buffer
 - `Select` — execute tasks together, wait for one or more to complete
 - `Batch` — low-level operation concurrency (`FileReadStreaming`, `FileWriteStreaming`, `DeviceIoControl`, `NetReceive`)
@@ -108,6 +110,7 @@ Also available:
 `error.Canceled` is in all I/O error sets. Cancelation is idempotent and safe.
 
 Three ways to handle `error.Canceled`:
+
 1. **Propagate it** (most common)
 2. `io.recancel()` then don't propagate — rearms for next check
 3. `io.swapCancelProtection()` — make it unreachable in critical section
@@ -116,27 +119,27 @@ For long CPU-bound tasks: `io.checkCancel()` adds a cancelation checkpoint.
 
 ### Sync Primitives Migration
 
-| 0.15 | 0.16 |
-|------|------|
-| `std.Thread.ResetEvent` | `std.Io.Event` |
-| `std.Thread.WaitGroup` | `std.Io.Group` |
-| `std.Thread.Futex` | `std.Io.Futex` |
-| `std.Thread.Mutex` | `std.Io.Mutex` |
-| `std.Thread.Condition` | `std.Io.Condition` |
-| `std.Thread.Semaphore` | `std.Io.Semaphore` |
-| `std.Thread.RwLock` | `std.Io.RwLock` |
-| `std.once` | Removed — hand-roll or avoid globals |
-| `std.Thread.Pool` | Removed — use `std.Io.Group`/`io.async` |
+| 0.15                    | 0.16                                    |
+| ----------------------- | --------------------------------------- |
+| `std.Thread.ResetEvent` | `std.Io.Event`                          |
+| `std.Thread.WaitGroup`  | `std.Io.Group`                          |
+| `std.Thread.Futex`      | `std.Io.Futex`                          |
+| `std.Thread.Mutex`      | `std.Io.Mutex`                          |
+| `std.Thread.Condition`  | `std.Io.Condition`                      |
+| `std.Thread.Semaphore`  | `std.Io.Semaphore`                      |
+| `std.Thread.RwLock`     | `std.Io.RwLock`                         |
+| `std.once`              | Removed — hand-roll or avoid globals    |
+| `std.Thread.Pool`       | Removed — use `std.Io.Group`/`io.async` |
 
 ### I/O Type Deletions
 
-| 0.15 (deleted) | 0.16 |
-|----------------|------|
-| `std.Io.GenericReader` | `std.Io.Reader` |
-| `std.Io.AnyReader` | `std.Io.Reader` |
-| `std.io.FixedBufferStream` (read) | `var r: std.Io.Reader = .fixed(data)` |
-| `std.io.FixedBufferStream` (write) | `var w: std.Io.Writer = .fixed(buf)` |
-| `std.leb.readUleb128` | `std.Io.Reader.takeLeb128` |
+| 0.15 (deleted)                     | 0.16                                  |
+| ---------------------------------- | ------------------------------------- |
+| `std.Io.GenericReader`             | `std.Io.Reader`                       |
+| `std.Io.AnyReader`                 | `std.Io.Reader`                       |
+| `std.io.FixedBufferStream` (read)  | `var r: std.Io.Reader = .fixed(data)` |
+| `std.io.FixedBufferStream` (write) | `var w: std.Io.Writer = .fixed(buf)`  |
+| `std.leb.readUleb128`              | `std.Io.Reader.takeLeb128`            |
 
 ---
 
@@ -146,51 +149,51 @@ For long CPU-bound tasks: `io.checkCancel()` adds a cancelation checkpoint.
 
 ### Key Renames
 
-| 0.15 | 0.16 |
-|------|------|
-| `fs.cwd()` | `std.Io.Dir.cwd()` |
-| `fs.Dir` | `std.Io.Dir` |
-| `fs.File` | `std.Io.File` |
-| `fs.Dir.makeDir` | `std.Io.Dir.createDir` |
-| `fs.Dir.makePath` | `std.Io.Dir.createDirPath` |
-| `fs.Dir.makeOpenDir` | `std.Io.Dir.createDirPathOpen` |
-| `fs.Dir.realpath` | `std.Io.Dir.realPathFile` |
-| `fs.Dir.realpathAlloc` | `std.Io.Dir.realPathFileAlloc` |
-| `fs.Dir.atomicSymLink` | `std.Io.Dir.symLinkAtomic` |
-| `fs.Dir.chmod` | `std.Io.Dir.setPermissions` |
-| `fs.Dir.chown` | `std.Io.Dir.setOwner` |
-| `fs.makeDirAbsolute` | `std.Io.Dir.createDirAbsolute` |
-| `fs.openDirAbsolute` | `std.Io.Dir.openDirAbsolute` |
-| `fs.openFileAbsolute` | `std.Io.Dir.openFileAbsolute` |
-| `fs.realpath` | `std.Io.Dir.realPathFileAbsolute` |
-| `fs.rename` | `std.Io.Dir.rename` |
+| 0.15                   | 0.16                              |
+| ---------------------- | --------------------------------- |
+| `fs.cwd()`             | `std.Io.Dir.cwd()`                |
+| `fs.Dir`               | `std.Io.Dir`                      |
+| `fs.File`              | `std.Io.File`                     |
+| `fs.Dir.makeDir`       | `std.Io.Dir.createDir`            |
+| `fs.Dir.makePath`      | `std.Io.Dir.createDirPath`        |
+| `fs.Dir.makeOpenDir`   | `std.Io.Dir.createDirPathOpen`    |
+| `fs.Dir.realpath`      | `std.Io.Dir.realPathFile`         |
+| `fs.Dir.realpathAlloc` | `std.Io.Dir.realPathFileAlloc`    |
+| `fs.Dir.atomicSymLink` | `std.Io.Dir.symLinkAtomic`        |
+| `fs.Dir.chmod`         | `std.Io.Dir.setPermissions`       |
+| `fs.Dir.chown`         | `std.Io.Dir.setOwner`             |
+| `fs.makeDirAbsolute`   | `std.Io.Dir.createDirAbsolute`    |
+| `fs.openDirAbsolute`   | `std.Io.Dir.openDirAbsolute`      |
+| `fs.openFileAbsolute`  | `std.Io.Dir.openFileAbsolute`     |
+| `fs.realpath`          | `std.Io.Dir.realPathFileAbsolute` |
+| `fs.rename`            | `std.Io.Dir.rename`               |
 
 ### File I/O Methods
 
-| 0.15 | 0.16 |
-|------|------|
-| `file.read` | `file.readStreaming` |
-| `file.write` | `file.writeStreaming` |
-| `file.writeAll` | `file.writeStreamingAll` |
-| `file.pread` | `file.readPositional` |
-| `file.pwrite` | `file.writePositional` |
-| `file.setEndPos` | `file.setLength` |
-| `file.getEndPos` | `file.length` |
-| `file.seekTo` | via `file.reader`/`file.writer` `.seekTo` |
-| `file.chmod` | `file.setPermissions` |
-| `file.chown` | `file.setOwner` |
-| `file.updateTimes` | `file.setTimestamps` |
-| `fs.File.Mode` | `std.Io.File.Permissions` |
+| 0.15               | 0.16                                      |
+| ------------------ | ----------------------------------------- |
+| `file.read`        | `file.readStreaming`                      |
+| `file.write`       | `file.writeStreaming`                     |
+| `file.writeAll`    | `file.writeStreamingAll`                  |
+| `file.pread`       | `file.readPositional`                     |
+| `file.pwrite`      | `file.writePositional`                    |
+| `file.setEndPos`   | `file.setLength`                          |
+| `file.getEndPos`   | `file.length`                             |
+| `file.seekTo`      | via `file.reader`/`file.writer` `.seekTo` |
+| `file.chmod`       | `file.setPermissions`                     |
+| `file.chown`       | `file.setOwner`                           |
+| `file.updateTimes` | `file.setTimestamps`                      |
+| `fs.File.Mode`     | `std.Io.File.Permissions`                 |
 
 ### Self-exe and CWD
 
-| 0.15 | 0.16 |
-|------|------|
-| `fs.openSelfExe` | `std.process.openExecutable` |
-| `fs.selfExePathAlloc` | `std.process.executablePathAlloc` |
-| `fs.selfExePath` | `std.process.executablePath` |
-| `fs.Dir.setAsCwd` | `std.process.setCurrentDir` |
-| `std.process.getCwd` | `std.process.currentPath(io, buf)` |
+| 0.15                      | 0.16                                      |
+| ------------------------- | ----------------------------------------- |
+| `fs.openSelfExe`          | `std.process.openExecutable`              |
+| `fs.selfExePathAlloc`     | `std.process.executablePathAlloc`         |
+| `fs.selfExePath`          | `std.process.executablePath`              |
+| `fs.Dir.setAsCwd`         | `std.process.setCurrentDir`               |
+| `std.process.getCwd`      | `std.process.currentPath(io, buf)`        |
 | `std.process.getCwdAlloc` | `std.process.currentPathAlloc(io, alloc)` |
 
 ### readFileAlloc / readToEndAlloc
@@ -313,10 +316,10 @@ try io.randomSecure(&buffer);
 
 ## 6. Time
 
-| 0.15 | 0.16 |
-|------|------|
-| `std.time.Instant` | `std.Io.Timestamp` |
-| `std.time.Timer` | `std.Io.Timestamp` |
+| 0.15                 | 0.16                   |
+| -------------------- | ---------------------- |
+| `std.time.Instant`   | `std.Io.Timestamp`     |
+| `std.time.Timer`     | `std.Io.Timestamp`     |
 | `std.time.timestamp` | `std.Io.Timestamp.now` |
 
 ---
@@ -345,25 +348,25 @@ try std.process.lockMemory(slice, .{});
 
 ### ArrayHashMap — Managed Variants Removed
 
-| 0.15 | 0.16 |
-|------|------|
-| `ArrayHashMap` | Removed |
-| `AutoArrayHashMap` | Removed |
-| `StringArrayHashMap` | Removed |
-| `AutoArrayHashMapUnmanaged` | `array_hash_map.Auto` |
+| 0.15                          | 0.16                    |
+| ----------------------------- | ----------------------- |
+| `ArrayHashMap`                | Removed                 |
+| `AutoArrayHashMap`            | Removed                 |
+| `StringArrayHashMap`          | Removed                 |
+| `AutoArrayHashMapUnmanaged`   | `array_hash_map.Auto`   |
 | `StringArrayHashMapUnmanaged` | `array_hash_map.String` |
-| `ArrayHashMapUnmanaged` | `array_hash_map.Custom` |
+| `ArrayHashMapUnmanaged`       | `array_hash_map.Custom` |
 
 ### PriorityQueue
 
-| 0.15 | 0.16 |
-|------|------|
-| `init(...)` | `.empty` or `initContext(...)` |
-| `add` | `push` |
-| `addSlice` | `pushSlice` |
-| `addUnchecked` | `pushUnchecked` |
-| `remove` / `removeOrNull` | `pop` |
-| `removeIndex` | `popIndex` |
+| 0.15                      | 0.16                           |
+| ------------------------- | ------------------------------ |
+| `init(...)`               | `.empty` or `initContext(...)` |
+| `add`                     | `push`                         |
+| `addSlice`                | `pushSlice`                    |
+| `addUnchecked`            | `pushUnchecked`                |
+| `remove` / `removeOrNull` | `pop`                          |
+| `removeIndex`             | `popIndex`                     |
 
 ### PriorityDequeue
 
@@ -372,6 +375,7 @@ Same rename pattern: `add` → `push`, `removeMin`/`removeMax` → `popMin`/`pop
 ### std.mem Renames
 
 "index of" functions renamed to "find":
+
 - `indexOf` → `find`
 - New: `cut`, `cutPrefix`, `cutSuffix`, `cutScalar`, `cutLast`, `cutLastScalar`
 
@@ -402,17 +406,17 @@ exe.root_module.addImport("c", translate_c.createModule());
 
 ### `@Type` — Replaced with Individual Builtins
 
-| 0.15 | 0.16 |
-|------|------|
-| `@Type(.{ .int = .{ .signedness = .unsigned, .bits = 10 } })` | `@Int(.unsigned, 10)` |
-| `@Type(.enum_literal)` | `@EnumLiteral()` |
-| `@Type(.{ .@"struct" = ... })` | `@Struct(layout, BackingInt, names, types, attrs)` |
-| `@Type(.{ .@"union" = ... })` | `@Union(layout, TagType, names, types, attrs)` |
-| `@Type(.{ .@"enum" = ... })` | `@Enum(TagInt, mode, names, values)` |
-| `@Type(.{ .pointer = ... })` | `@Pointer(size, attrs, Element, sentinel)` |
-| `@Type(.{ .@"fn" = ... })` | `@Fn(param_types, param_attrs, ReturnType, attrs)` |
-| `std.meta.Int` | `@Int` (builtin replaces helper) |
-| `std.meta.Tuple` | `@Tuple(&.{ T1, T2 })` |
+| 0.15                                                          | 0.16                                               |
+| ------------------------------------------------------------- | -------------------------------------------------- |
+| `@Type(.{ .int = .{ .signedness = .unsigned, .bits = 10 } })` | `@Int(.unsigned, 10)`                              |
+| `@Type(.enum_literal)`                                        | `@EnumLiteral()`                                   |
+| `@Type(.{ .@"struct" = ... })`                                | `@Struct(layout, BackingInt, names, types, attrs)` |
+| `@Type(.{ .@"union" = ... })`                                 | `@Union(layout, TagType, names, types, attrs)`     |
+| `@Type(.{ .@"enum" = ... })`                                  | `@Enum(TagInt, mode, names, values)`               |
+| `@Type(.{ .pointer = ... })`                                  | `@Pointer(size, attrs, Element, sentinel)`         |
+| `@Type(.{ .@"fn" = ... })`                                    | `@Fn(param_types, param_attrs, ReturnType, attrs)` |
+| `std.meta.Int`                                                | `@Int` (builtin replaces helper)                   |
+| `std.meta.Tuple`                                              | `@Tuple(&.{ T1, T2 })`                             |
 
 No `@Float`, `@Array`, `@Opaque`, `@Optional`, `@ErrorUnion`, `@ErrorSet` builtins — use literal syntax (`?T`, `E!T`, `opaque {}`, `[N]T`, `error{...}`).
 
@@ -504,11 +508,11 @@ fn foo() *i32 {
 
 ### New CLI Flags
 
-| Flag | Purpose |
-|------|---------|
-| `--test-timeout 500ms` | Kill individual unit tests exceeding timeout |
+| Flag                                                           | Purpose                                                  |
+| -------------------------------------------------------------- | -------------------------------------------------------- |
+| `--test-timeout 500ms`                                         | Kill individual unit tests exceeding timeout             |
 | `--error-style verbose\|minimal\|verbose_clear\|minimal_clear` | Error formatting (replaces `--prominent-compile-errors`) |
-| `--multiline-errors indent\|newline\|none` | Multi-line error alignment |
+| `--multiline-errors indent\|newline\|none`                     | Multi-line error alignment                               |
 
 ### Temporary Files
 
@@ -537,6 +541,7 @@ See Language Changes section above. Use `b.addTranslateC()`.
 ## 11. std.posix / std.os.windows Removals
 
 Most medium-level wrappers removed. Choose a direction:
+
 - **Go higher:** use `std.Io`
 - **Go lower:** use `std.posix.system` directly
 
@@ -618,11 +623,11 @@ try atomic.replace(io);  // atomically replaces target
 
 Stack trace API reworked:
 
-| 0.15 | 0.16 |
-|------|------|
-| `captureStackTrace` | `captureCurrentStackTrace` |
-| `dumpStackTraceFromBase` | `dumpCurrentStackTrace` |
-| `walkStackWindows` | `captureCurrentStackTrace` |
+| 0.15                     | 0.16                       |
+| ------------------------ | -------------------------- |
+| `captureStackTrace`      | `captureCurrentStackTrace` |
+| `dumpStackTraceFromBase` | `dumpCurrentStackTrace`    |
+| `walkStackWindows`       | `captureCurrentStackTrace` |
 
 `StackUnwindOptions`: `.first_address`, `.context` (signal handler), `.allow_unsafe_unwind`.
 `std.debug.SelfInfo` can be overridden via `@import("root").debug.SelfInfo` for custom targets.

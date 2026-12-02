@@ -1,9 +1,9 @@
-
 # std.Build - Zig Build System Reference
 
 The Zig build system models projects as directed acyclic graphs (DAG) of build steps. Build scripts are written in Zig itself (`build.zig`), providing full language features during configuration.
 
 ## Table of Contents
+
 - [Quick Start](#quick-start)
 - [Core Concepts](#core-concepts)
 - [Custom Targets](#custom-targets)
@@ -26,6 +26,7 @@ The Zig build system models projects as directed acyclic graphs (DAG) of build s
 ## Quick Start
 
 ### Minimal build.zig (0.15.x)
+
 ```zig
 const std = @import("std");
 
@@ -58,13 +59,16 @@ pub fn build(b: *std.Build) void {
 ## Core Concepts
 
 ### Build Graph
+
 The build system is a DAG where:
+
 - **Nodes** are `Step` objects (compile, run, install, etc.)
 - **Edges** are dependencies between steps
 - Steps run concurrently when dependencies allow
 - Caching prevents redundant work
 
 ### Key Types
+
 ```zig
 // Main build context
 const Build = std.Build;
@@ -86,6 +90,7 @@ const ResolvedTarget = std.Build.ResolvedTarget;
 ```
 
 ### Standard Options
+
 ```zig
 // Get target (defaults to native, user can override with -Dtarget)
 const target = b.standardTargetOptions(.{});
@@ -110,6 +115,7 @@ const optimize = b.standardOptimizeOption(.{
 ## Custom Targets
 
 ### Programmatic Target Configuration
+
 For cross-compilation or building with specific CPU features, use `std.Target.Query`:
 
 ```zig
@@ -132,6 +138,7 @@ const wasm_module = b.addExecutable(.{
 ```
 
 ### Host Target for Build Tools
+
 When building tools that run during the build (code generators, asset processors), use the host target:
 
 ```zig
@@ -150,6 +157,7 @@ const run_codegen = b.addRunArtifact(codegen_tool);
 ```
 
 ### CPU Feature Sets
+
 Enable specific CPU features for optimized builds:
 
 ```zig
@@ -171,6 +179,7 @@ const arm_query: std.Target.Query = .{
 ## Creating Executables and Libraries
 
 ### Executable
+
 ```zig
 const exe = b.addExecutable(.{
     .name = "myapp",
@@ -185,6 +194,7 @@ const exe = b.addExecutable(.{
 ```
 
 ### Static Library
+
 ```zig
 const lib = b.addLibrary(.{
     .name = "mylib",
@@ -198,6 +208,7 @@ const lib = b.addLibrary(.{
 ```
 
 ### Dynamic/Shared Library
+
 ```zig
 const lib = b.addLibrary(.{
     .name = "mylib",
@@ -212,6 +223,7 @@ const lib = b.addLibrary(.{
 ```
 
 ### Object File
+
 ```zig
 const obj = b.addObject(.{
     .name = "myobj",
@@ -226,6 +238,7 @@ const obj = b.addObject(.{
 ## Modules
 
 ### Creating Modules
+
 ```zig
 // Private module (not exposed to dependents)
 const private_mod = b.createModule(.{
@@ -243,6 +256,7 @@ const public_mod = b.addModule("mymodule", .{
 ```
 
 ### Adding Imports to Modules
+
 ```zig
 // Add module import
 exe.root_module.addImport("helper", private_mod);
@@ -260,6 +274,7 @@ exe.root_module.addAnonymousImport("generated", .{
 ```
 
 ### Build Options as Module
+
 ```zig
 const options = b.addOptions();
 options.addOption(bool, "enable_feature", enable_feature);
@@ -275,6 +290,7 @@ exe.root_module.addOptions("config", options);
 ## Build Options
 
 ### Declaring Options
+
 ```zig
 // Boolean option
 const enable_debug = b.option(bool, "debug", "Enable debug mode") orelse false;
@@ -297,6 +313,7 @@ const config_path = b.option(std.Build.LazyPath, "config", "Path to config file"
 ```
 
 ### Using Options
+
 ```zig
 // Pass options to compile step
 if (enable_debug) {
@@ -313,6 +330,7 @@ exe.root_module.addOptions("build_options", options);
 ## Build Steps
 
 ### Creating Custom Steps
+
 ```zig
 // Named top-level step (visible in `zig build --list-steps`)
 const test_step = b.step("test", "Run unit tests");
@@ -328,6 +346,7 @@ const uninstall_step = b.getUninstallStep();
 ```
 
 ### Step Dependencies
+
 ```zig
 // Make step B depend on step A (A runs first)
 step_b.dependOn(&step_a.step);
@@ -340,6 +359,7 @@ build_step.dependOn(&tests.step);
 ```
 
 ### Fail Step
+
 ```zig
 // Fail with message (useful for unsupported configurations)
 if (!target.result.os.tag.isDarwin()) {
@@ -350,6 +370,7 @@ if (!target.result.os.tag.isDarwin()) {
 ```
 
 ### Compile Step Outputs
+
 Access various outputs from compile steps:
 
 ```zig
@@ -374,6 +395,7 @@ asm_step.dependOn(&install_asm.step);
 ```
 
 ### Run Step Data Dependencies
+
 Pass file and directory paths as arguments while establishing proper data dependencies:
 
 ```zig
@@ -398,6 +420,7 @@ const generated_header = run_gen.addPrefixedOutputFileArg("--out=", "shaders.h")
 ```
 
 ### UpdateSourceFiles Step
+
 Copy generated files back into the source tree (for committing generated code):
 
 ```zig
@@ -411,6 +434,7 @@ update_step.dependOn(&update_src.step);
 ## Dependencies
 
 ### Declaring in build.zig.zon
+
 ```zig
 .{
     .name = "myproject",
@@ -429,6 +453,7 @@ update_step.dependOn(&update_src.step);
 ```
 
 ### Using Dependencies
+
 ```zig
 // Get dependency
 const zlib = b.dependency("zlib", .{
@@ -448,9 +473,11 @@ exe.root_module.addIncludePath(include_path);
 ```
 
 ### Lazy Dependencies
+
 Lazy dependencies are only fetched when actually used, avoiding unnecessary downloads for platform-specific or optional dependencies.
 
 **In build.zig.zon:**
+
 ```zig
 .dependencies = .{
     // Mark platform-specific dependency as lazy
@@ -468,6 +495,7 @@ Lazy dependencies are only fetched when actually used, avoiding unnecessary down
 ```
 
 **In build.zig:**
+
 ```zig
 // lazyDependency returns ?*Dependency (null if not yet fetched)
 const dawn_dep = switch (target.result.os.tag) {
@@ -486,6 +514,7 @@ if (dawn_dep) |dep| {
 **How it works:** After the build graph is constructed, `zig build` checks if any `lazyDependency()` calls require unfetched dependencies (returned null). If so, it fetches them and re-runs the build script with the dependencies now available.
 
 ### Passing Options to Dependencies
+
 ```zig
 const dep = b.dependency("configurable_lib", .{
     .target = target,
@@ -498,6 +527,7 @@ const dep = b.dependency("configurable_lib", .{
 ## Running Commands
 
 ### Run Compiled Artifact
+
 ```zig
 const run_cmd = b.addRunArtifact(exe);
 
@@ -521,6 +551,7 @@ run_step.dependOn(&run_cmd.step);
 ```
 
 ### Run System Command
+
 ```zig
 const cmd = b.addSystemCommand(&.{ "git", "describe", "--tags" });
 
@@ -532,6 +563,7 @@ const version_file = b.addInstallFile(version, "version.txt");
 ```
 
 ### Run Project Tool
+
 ```zig
 // Build and run a tool from the project
 const tool = b.addExecutable(.{
@@ -558,6 +590,7 @@ exe.root_module.addAnonymousImport("generated", .{
 ## Installing Artifacts
 
 ### Basic Installation
+
 ```zig
 // Install to default location (zig-out/bin or zig-out/lib)
 b.installArtifact(exe);
@@ -565,6 +598,7 @@ b.installArtifact(lib);
 ```
 
 ### Custom Installation
+
 ```zig
 // Install with custom options
 const install = b.addInstallArtifact(exe, .{
@@ -585,6 +619,7 @@ b.installDirectory(.{
 ```
 
 ### Install Generated Files
+
 ```zig
 // Install documentation
 const docs_install = b.addInstallDirectory(.{
@@ -600,6 +635,7 @@ docs_step.dependOn(&docs_install.step);
 ## Testing
 
 ### Unit Tests
+
 ```zig
 const tests = b.addTest(.{
     .root_module = b.createModule(.{
@@ -620,6 +656,7 @@ test_step.dependOn(&run_tests.step);
 ```
 
 ### Test Multiple Files
+
 ```zig
 const test_files = &[_][]const u8{
     "src/parser.zig",
@@ -642,6 +679,7 @@ for (test_files) |file| {
 ```
 
 ### Filtering Tests
+
 ```zig
 const tests = b.addTest(.{
     .root_module = b.createModule(.{
@@ -653,6 +691,7 @@ const tests = b.addTest(.{
 ```
 
 ### Cross-Platform Testing
+
 ```zig
 const run_tests = b.addRunArtifact(tests);
 run_tests.skip_foreign_checks = true;  // Don't fail for non-native targets
@@ -661,6 +700,7 @@ run_tests.skip_foreign_checks = true;  // Don't fail for non-native targets
 ## Generating Files
 
 ### WriteFiles Step
+
 ```zig
 const wf = b.addWriteFiles();
 
@@ -679,6 +719,7 @@ const dir = wf.getDirectory();
 ```
 
 ### ConfigHeader (for C headers)
+
 ```zig
 // CMake-style config.h generation
 const config_h = b.addConfigHeader(.{
@@ -692,6 +733,7 @@ exe.addConfigHeader(config_h);
 ```
 
 ### Code Generation with Zig Tool
+
 ```zig
 const gen_tool = b.addExecutable(.{
     .name = "gen",
@@ -717,6 +759,7 @@ exe.root_module.addAnonymousImport("schema", .{
 > Use `exe.root_module.*` equivalents shown below.
 
 ### Adding C Sources
+
 ```zig
 exe.root_module.addCSourceFiles(.{
     .root = b.path("src/c"),
@@ -731,6 +774,7 @@ exe.root_module.addCSourceFile(.{
 ```
 
 ### Include Paths and Macros
+
 ```zig
 exe.root_module.addIncludePath(b.path("include"));
 exe.root_module.addSystemIncludePath(b.path("deps/include"));
@@ -739,6 +783,7 @@ exe.root_module.addCMacro("VERSION", "\"1.0.0\"");
 ```
 
 ### Linking Libraries
+
 ```zig
 // System library
 exe.root_module.linkSystemLibrary("pthread", .{});
@@ -757,6 +802,7 @@ exe.root_module.link_libcpp = true;
 ```
 
 ### pkg-config Integration
+
 ```zig
 // Use pkg-config to find library
 exe.root_module.linkSystemLibrary("openssl", .{});
@@ -764,6 +810,7 @@ exe.root_module.linkSystemLibrary("libcurl", .{});
 ```
 
 ### Best Practices: Prefer Zig APIs Over Clang Flags
+
 When building C/C++ code, prefer Zig's explicit APIs over raw Clang flags for better type safety and build graph visibility:
 
 ```zig
@@ -788,6 +835,7 @@ exe.root_module.addCSourceFiles(.{
 ```
 
 This approach:
+
 - Provides type-checked configuration
 - Gives the build graph visibility into dependencies
 - Supports LazyPaths for generated/dependency paths
@@ -798,6 +846,7 @@ This approach:
 LazyPath represents paths that may not exist until build time.
 
 ### Types of LazyPath
+
 ```zig
 // Source file relative to build root
 const src = b.path("src/main.zig");
@@ -813,6 +862,7 @@ const cwd_path: std.Build.LazyPath = .{ .cwd_relative = "/absolute/path" };
 ```
 
 ### Using LazyPath
+
 ```zig
 // As source file
 exe.root_module.root_source_file = b.path("src/main.zig");
@@ -829,6 +879,7 @@ b.installFile(generated_file, "share/output.txt");
 LazyPath is central to how data flows between build steps. Understanding its variants and methods is key to advanced build scripts.
 
 ### The Four Variants
+
 ```zig
 const LazyPath = union(enum) {
     // Path relative to build root (most common)
@@ -846,6 +897,7 @@ const LazyPath = union(enum) {
 ```
 
 ### Creating LazyPaths
+
 ```zig
 // From build root (returns src_path variant)
 const src = b.path("src/main.zig");
@@ -862,6 +914,7 @@ const abs: LazyPath = .{ .cwd_relative = "/usr/include" };
 ```
 
 ### Establishing Data Dependencies
+
 When passing LazyPaths between steps, use `addStepDependencies()` to ensure proper ordering:
 
 ```zig
@@ -878,6 +931,7 @@ exe.root_module.addAnonymousImport("data", .{
 ```
 
 ### Path Navigation
+
 ```zig
 const base = b.path("src/modules/parser");
 
@@ -896,6 +950,7 @@ const sibling = base.dirname().join("utils/helpers.zig");  // "src/modules/utils
 The Build struct provides an arena allocator for convenient memory management in build scripts.
 
 ### Using the Arena Allocator
+
 ```zig
 pub fn build(b: *std.Build) void {
     // b.allocator is an arena - no need to free allocations
@@ -907,6 +962,7 @@ pub fn build(b: *std.Build) void {
 ```
 
 ### Convenience Functions
+
 ```zig
 // Join paths without allocator noise
 const full_path = b.pathJoin(&.{ "src", "modules", "parser.zig" });
@@ -925,6 +981,7 @@ const name = b.fmt("myapp-{s}-{s}", .{
 ZON (Zig Object Notation) is used for package manifests.
 
 ### Full Example
+
 ```zig
 .{
     // Package name (required)
@@ -969,6 +1026,7 @@ ZON (Zig Object Notation) is used for package manifests.
 ```
 
 ### Getting Dependency Hash
+
 ```bash
 # Zig will tell you the expected hash on first build
 zig build
@@ -980,6 +1038,7 @@ zig fetch https://github.com/user/repo/archive/v1.0.0.tar.gz
 ## CLI Reference
 
 ### Common Commands
+
 ```bash
 # Build (runs install step)
 zig build
@@ -1016,6 +1075,7 @@ zig build --fetch
 ```
 
 ### Debug Options
+
 ```bash
 # Debug compiler output
 zig build --verbose-link
@@ -1031,6 +1091,7 @@ zig build --time-report
 ```
 
 ### Installation Paths
+
 ```bash
 # Custom install prefix
 zig build -p /usr/local
@@ -1044,6 +1105,7 @@ zig build --prefix-exe-dir=sbin
 ## Common Patterns
 
 ### Build for Multiple Targets
+
 ```zig
 const targets = [_]std.Target.Query{
     .{ .cpu_arch = .x86_64, .os_tag = .linux },
@@ -1070,6 +1132,7 @@ for (targets) |t| {
 ```
 
 ### Example Suite
+
 ```zig
 const examples = [_][]const u8{ "basic", "advanced", "demo" };
 
@@ -1094,6 +1157,7 @@ for (examples) |name| {
 ```
 
 ### Format Check Step
+
 ```zig
 const fmt_step = b.step("fmt", "Check formatting");
 
@@ -1106,6 +1170,7 @@ fmt_step.dependOn(&fmt.step);
 ```
 
 ### Clean Step
+
 ```zig
 const clean_step = b.step("clean", "Clean build artifacts");
 

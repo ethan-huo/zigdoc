@@ -4,19 +4,19 @@ Use `zigdoc std.heap` and `zigdoc std.mem.Allocator` for API details. This refer
 
 ## Quick Reference
 
-| Allocator | Use Case | Thread-Safe |
-|-----------|----------|-------------|
-| `std.testing.allocator` | Unit tests (leak detection) | No |
-| `std.heap.FixedBufferAllocator` | Stack-based, bounded size known | Optional |
-| `std.heap.ArenaAllocator` | Batch free, CLI apps, request handlers | Yes (lock-free since 0.16) |
-| `std.heap.page_allocator` | Backing for other allocators | Yes |
-| `std.heap.c_allocator` | Linking libc, interop | Yes |
-| `std.heap.raw_c_allocator` | Libc arena backing (no alignment overhead) | Yes |
-| `std.heap.DebugAllocator` | Debug builds, leak/corruption detection | Configurable |
-| `std.heap.smp_allocator` | ReleaseFast production multithreaded | Yes |
-| `std.heap.MemoryPool(T)` | High-frequency same-type alloc/free | No |
-| `std.heap.StackFallbackAllocator` | Stack buffer with heap fallback | Depends |
-| `std.heap.wasm_allocator` | WebAssembly targets | Yes |
+| Allocator                         | Use Case                                   | Thread-Safe                |
+| --------------------------------- | ------------------------------------------ | -------------------------- |
+| `std.testing.allocator`           | Unit tests (leak detection)                | No                         |
+| `std.heap.FixedBufferAllocator`   | Stack-based, bounded size known            | Optional                   |
+| `std.heap.ArenaAllocator`         | Batch free, CLI apps, request handlers     | Yes (lock-free since 0.16) |
+| `std.heap.page_allocator`         | Backing for other allocators               | Yes                        |
+| `std.heap.c_allocator`            | Linking libc, interop                      | Yes                        |
+| `std.heap.raw_c_allocator`        | Libc arena backing (no alignment overhead) | Yes                        |
+| `std.heap.DebugAllocator`         | Debug builds, leak/corruption detection    | Configurable               |
+| `std.heap.smp_allocator`          | ReleaseFast production multithreaded       | Yes                        |
+| `std.heap.MemoryPool(T)`          | High-frequency same-type alloc/free        | No                         |
+| `std.heap.StackFallbackAllocator` | Stack buffer with heap fallback            | Depends                    |
+| `std.heap.wasm_allocator`         | WebAssembly targets                        | Yes                        |
 
 **Removed in 0.16:** `ThreadSafeAllocator` — ArenaAllocator is now thread-safe by default.
 
@@ -37,11 +37,11 @@ Use `zigdoc std.heap` and `zigdoc std.mem.Allocator` for API details. This refer
 
 A generic `allocator` name hides ownership contracts. Name allocators by their **memory contract**:
 
-| Name | Contract | Can Return Data? |
-|------|----------|------------------|
-| `gpa` | Caller **must** free | Yes |
-| `arena` | Bulk-deallocated at system boundary | Yes |
-| `scratch` | Function-private temporary space | **Never** |
+| Name      | Contract                            | Can Return Data? |
+| --------- | ----------------------------------- | ---------------- |
+| `gpa`     | Caller **must** free                | Yes              |
+| `arena`   | Bulk-deallocated at system boundary | Yes              |
+| `scratch` | Function-private temporary space    | **Never**        |
 
 ### Bad — "allocator" says nothing about ownership
 
