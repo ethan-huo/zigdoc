@@ -49,7 +49,14 @@ export function run(
 	cmd: string[],
 	cwd?: string,
 ): { exitCode: number; stdout: string; stderr: string } {
-	const proc = Bun.spawnSync(cmd, { cwd, stdout: 'pipe', stderr: 'pipe' })
+	// Bun.spawn snapshots the environment at startup; pass the live one so
+	// the absolutized ZIG_* paths reach the child.
+	const proc = Bun.spawnSync(cmd, {
+		cwd,
+		env: process.env,
+		stdout: 'pipe',
+		stderr: 'pipe',
+	})
 	return {
 		exitCode: proc.exitCode,
 		stdout: proc.stdout.toString(),

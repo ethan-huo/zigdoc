@@ -12,11 +12,15 @@ const GOLDEN = join(REPO, 'test', 'golden')
 export async function zigdoc(
 	args: string[],
 	cwd = REPO,
-	env: Record<string, string> = {},
+	/** Overrides; `undefined` removes a variable. */
+	env: Record<string, string | undefined> = {},
 ) {
+	const merged: Record<string, string | undefined> = { ...process.env, ...env }
+	for (const [k, v] of Object.entries(merged))
+		if (v === undefined) delete merged[k]
 	const proc = Bun.spawn(['bun', 'run', ENTRY, ...args], {
 		cwd,
-		env: { ...process.env, ...env },
+		env: merged,
 		stdout: 'pipe',
 		stderr: 'pipe',
 	})
