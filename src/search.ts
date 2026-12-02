@@ -73,7 +73,7 @@ export function search(
 			b.score - a.score ||
 			segments(a.row[0]) - segments(b.row[0]) ||
 			a.row[0].length - b.row[0].length ||
-			a.row[0].localeCompare(b.row[0]),
+			(a.row[0] < b.row[0] ? -1 : a.row[0] > b.row[0] ? 1 : 0),
 	)
 	return {
 		total: scored.length,
@@ -99,7 +99,7 @@ export function sameName(
 			Number(NOISY.test(a[0])) - Number(NOISY.test(b[0])) ||
 			Number(isDeprecatedRow(a)) - Number(isDeprecatedRow(b)) ||
 			segments(a[0]) - segments(b[0]) ||
-			a[0].localeCompare(b[0]),
+			(a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0),
 	)
 	return rows
 		.slice(0, limit)

@@ -1,3 +1,5 @@
+# ethan-huo/zigdoc is a personal public repository: celados self-hosted
+# runners are not registered for it, so jobs use GitHub-hosted runners.
 name: CI
 
 on:
@@ -5,21 +7,64 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  schedule:
+    # Nightly early warning against Zig master (std, Walk.zig, build Configuration).
+    - cron: '17 3 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
+
 jobs:
-  check:
-    runs-on: celados-linux
+  stable:
+    # Blocking gate on the Zig release the goldens were recorded with
+    # (test/golden/ZIG_VERSION): output is byte-compared.
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     env:
       CELADOS_NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
-      - uses: actions/checkout@v6.0.2
-      - uses: oven-sh/setup-bun@v2.2.0
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
       - uses: celados/.github/actions/setup-celados-npm@setup-celados-npm-v1
       - run: bun install --frozen-lockfile
       - run: bun run check
       - run: bun run build
+      - name: Smoke-test the bundle (cold core cache, then warm)
+        run: |
+          rm -rf ~/.cache/zigdoc
+          ./dist/zigdoc show std.ArrayList.append
+          ./dist/zigdoc show std.Io.Writer.Allocating > /dev/null
+          ./dist/zigdoc search stdout
+
+  zig-master:
+    # Non-blocking: runs nightly (and on demand), never on PRs. Goldens are only
+    # byte-compared on the recorded release, so this run checks resolution and
+    # semantics; a red run means the next Zig release needs glue changes.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CELADOS_NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: master
+      - uses: celados/.github/actions/setup-celados-npm@setup-celados-npm-v1
+      - run: bun install --frozen-lockfile
+      - run: zig version
+      - run: bun test
