@@ -1,6 +1,23 @@
 import type { IndexRow, SymbolIndex } from './doc-types.ts'
 
-export type Hit = { fqn: string; sig: string; doc: string }
+export type Hit = {
+	fqn: string
+	sig: string
+	doc: string
+	/** Declaring file (`std/...` for std) and line. */
+	file: string
+	line: number
+}
+
+function hit(index: SymbolIndex, row: IndexRow): Hit {
+	return {
+		fqn: row[0],
+		sig: row[4],
+		doc: row[5],
+		file: index.files[row[2]] ?? '',
+		line: row[3],
+	}
+}
 
 /**
  * Platform and generated namespaces that match almost any OS-flavored term
@@ -54,7 +71,7 @@ export function search(
 	limit: number,
 ): { hits: Hit[]; total: number } {
 	const terms = query.split(/\s+/).filter(Boolean)
-	const scored: { row: IndexRow; score: number }[] = []
+	const scored: { index: SymbolIndex; row: IndexRow; score: number }[] = []
 	for (const index of indexes) {
 		for (const row of index.decls) {
 			let score = 0
@@ -70,7 +87,7 @@ export function search(
 			if (!all) continue
 			if (NOISY.test(row[0])) score -= 30
 			if (isDeprecatedRow(row)) score -= 25
-			scored.push({ row, score })
+			scored.push({ index, row, score })
 		}
 	}
 	scored.sort(
@@ -82,9 +99,7 @@ export function search(
 	)
 	return {
 		total: scored.length,
-		hits: scored
-			.slice(0, limit)
-			.map(({ row }) => ({ fqn: row[0], sig: row[4], doc: row[5] })),
+		hits: scored.slice(0, limit).map(({ index, row }) => hit(index, row)),
 	}
 }
 
@@ -95,18 +110,17 @@ export function sameName(
 	exclude: string,
 	limit = 8,
 ): Hit[] {
-	const rows: IndexRow[] = []
+	const rows: { index: SymbolIndex; row: IndexRow }[] = []
 	for (const index of indexes)
 		for (const row of index.decls)
-			if (lastSegment(row[0]) === name && row[0] !== exclude) rows.push(row)
+			if (lastSegment(row[0]) === name && row[0] !== exclude)
+				rows.push({ index, row })
 	rows.sort(
-		(a, b) =>
+		({ row: a }, { row: b }) =>
 			Number(NOISY.test(a[0])) - Number(NOISY.test(b[0])) ||
 			Number(isDeprecatedRow(a)) - Number(isDeprecatedRow(b)) ||
 			segments(a[0]) - segments(b[0]) ||
 			(a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0),
 	)
-	return rows
-		.slice(0, limit)
-		.map((row) => ({ fqn: row[0], sig: row[4], doc: row[5] }))
+	return rows.slice(0, limit).map(({ index, row }) => hit(index, row))
 }

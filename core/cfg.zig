@@ -5,6 +5,8 @@
 //! always matches the serializer that wrote the file. Output is JSON:
 //!   {"roots":[{"name","module"}],
 //!    "modules":[{"id","root":{...},"imports":[{"name","module"}]}]}
+//! A generated root written by an Options step (`b.addOptions`) carries the
+//! source the configure phase already knows in `contents`.
 //! Path rules mirror lib/compiler/Maker.zig (packagePath / relativePath).
 
 const std = @import("std");
@@ -13,6 +15,7 @@ const gpa = std.heap.wasm_allocator;
 const Oom = error{OutOfMemory};
 
 var out: std.ArrayList(u8) = .empty;
+var options_by_file: std.AutoHashMapUnmanaged(u32, Configuration.Step.Options) = .empty;
 
 export fn alloc(n: usize) [*]u8 {
     return (gpa.alloc(u8, n) catch @panic("OOM")).ptr;
@@ -42,6 +45,13 @@ fn parse(bytes: []const u8) !void {
 
     var reader: std.Io.Reader = .fixed(bytes);
     const c = try Configuration.load(arena, &reader);
+
+    options_by_file = .empty;
+    for (c.steps) |*step| {
+        if (step.flags(&c).tag != .options) continue;
+        const opts = step.extended.get(c.extra).options;
+        try options_by_file.put(arena, @backingInt(opts.generated_file), opts);
+    }
 
     var seen: std.AutoArrayHashMapUnmanaged(u32, void) = .empty;
     var queue: std.ArrayList(Configuration.Module.Index) = .empty;
@@ -108,7 +118,18 @@ fn emitRoot(c: *const Configuration, mod: Configuration.Module) Oom!void {
             try quoted(rel.sub_path.slice(c));
             try raw("}");
         },
-        .generated => try raw("{\"kind\":\"generated\"}"),
+        .generated => |g| {
+            try raw("{\"kind\":\"generated\"");
+            if (g.flags.up == 0 and g.sub_path.slice(c).len == 0) {
+                if (options_by_file.get(@backingInt(g.index))) |opts| {
+                    try raw(",\"step\":\"options\",\"contents\":");
+                    try quoted(opts.contents.slice(c));
+                    // File and directory options are appended by the make phase.
+                    try raw(if (opts.files.slice.len + opts.directories.slice.len > 0) ",\"partial\":true" else ",\"partial\":false");
+                }
+            }
+            try raw("}");
+        },
     }
 }
 
