@@ -599,6 +599,7 @@ export function renderSearch(
 	total: number,
 	ctx: RenderContext,
 	projectError?: string,
+	near: Hit[] = [],
 ): string {
 	const out = [
 		`search ${JSON.stringify(term)} · zig ${ctx.zigVersion} · ${hits.length} of ${total}`,
@@ -614,6 +615,10 @@ export function renderSearch(
 				? 'no matches in std'
 				: 'no matches (search covers std and, inside a build project, its modules)',
 		)
+	if (near.length > 0) {
+		out.push('related names:')
+		for (const h of near) out.push(`  ${h.fqn}${h.sig ? `  ${h.sig}` : ''}`)
+	}
 	return out.join('\n')
 }
 

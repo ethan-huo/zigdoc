@@ -1,4 +1,4 @@
-search "stdout" · zig $VERSION · 11 of 11
+search "stdout" · zig $VERSION · 13 of 13
 std.Io.File.stdout  fn stdout() File
 std.posix.STDOUT_FILENO  const STDOUT_FILENO = system.STDOUT_FILENO
 std.Build.Step.Run.captureStdOut  fn captureStdOut(run: *Run, options: CapturedStdIo.Options) std.Build.LazyPath
@@ -8,5 +8,7 @@ std.c.STDOUT_FILENO  const STDOUT_FILENO
 std.os.linux.STDOUT_FILENO  const STDOUT_FILENO = 1
 std.os.plan9.STDOUT_FILENO  const STDOUT_FILENO = 1
 std.os.emscripten.STDOUT_FILENO  const STDOUT_FILENO = 1
+std.zig.PkgConfig.init  fn init(arena: Allocator, stdout: []const u8, diagnostic: ?*Diagnostic) InitError!PkgConfig
+std.zig.PkgConfig.parse  fn parse(arena: Allocator, stdout: []const u8) ParseError!Parsed
 std.process.run  fn run(gpa: Allocator, io: Io, options: RunOptions) RunError!RunResult
 std.Io.Terminal.Mode.detect  fn detect(io: Io, file: File, NO_COLOR: bool, CLICOLOR_FORCE: bool) Io.Cancelable!Mode

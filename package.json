@@ -1,6 +1,6 @@
 {
 	"name": "zigdoc",
-	"version": "2.0.0",
+	"version": "2.1.0",
 	"description": "Zig std and dependency docs for agents, read from your local zig install",
 	"bin": {
 		"zigdoc": "./src/main.ts"

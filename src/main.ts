@@ -23,7 +23,7 @@ import {
 	type Leads,
 	type RenderContext,
 } from './render.ts'
-import { isNoisy, sameName, search } from './search.ts'
+import { isNoisy, parseTerms, related, sameName, search } from './search.ts'
 import { Session } from './session.ts'
 import { embedSkill } from './skill.embed.ts' with { type: 'macro' }
 
@@ -69,7 +69,12 @@ const schema = {
 	search: c
 		.meta({
 			description:
-				'Find public symbols by name, path or doc text when the exact path is unknown',
+				'Find public symbols by name, path, signature or doc text when the exact path is unknown',
+			examples: [
+				'zigdoc search stdout',
+				'zigdoc search json stringify',
+				"zigdoc search 'process kill|terminate|wait'",
+			],
 		})
 		.input(
 			s(
@@ -78,7 +83,7 @@ const schema = {
 						v.string(),
 						v.minLength(1),
 						v.description(
-							'Words that must all match; a dotted term matches a path suffix',
+							'Words that must all match; `a|b` matches either word; a dotted word matches a path suffix',
 						),
 					),
 					limit: v.optional(v.pipe(v.number(), v.integer(), v.minValue(1)), 20),
@@ -171,7 +176,7 @@ async function explainMissing(
 	if (leads.hits.every((h) => isNoisy(h.fqn)))
 		leads = {
 			label: 'related names',
-			hits: await session.roundTrips(search(indexes, last, 5).hits),
+			hits: await session.roundTrips(search(indexes, [[last]], 5).hits),
 		}
 	const note = projectError
 		? [
@@ -230,16 +235,21 @@ await app.run({
 		search: async ({ input, out }) => {
 			const session = new Session(process.cwd())
 			const { indexes, projectError } = await session.allIndexes()
-			const { hits, total } = search(indexes, input.term, input.limit)
+			const terms = parseTerms(input.term)
+			if (terms.length === 0)
+				throw domainError('bad_query', 'no search words', { query: input.term })
+			const { hits, total } = search(indexes, terms, input.limit)
+			const near = total === 0 ? related(indexes, terms) : []
 			if (input.format === 'json')
 				return out.json({
 					total,
 					hits,
+					...(total === 0 ? { related: near } : {}),
 					...(projectError
 						? { project: { indexed: false, error: projectError } }
 						: {}),
 				})
-			return `${renderSearch(input.term, hits, total, renderContext(session, false), projectError)}\n`
+			return `${renderSearch(input.term, hits, total, renderContext(session, false), projectError, near)}\n`
 		},
 		modules: async () => {
 			const session = new Session(process.cwd())

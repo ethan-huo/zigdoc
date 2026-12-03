@@ -34,8 +34,25 @@ Read the section for your task, then only that part of the surface:
 
 - When you know what you want but not where it lives:
   `zigdoc search stdout`, `zigdoc search json stringify` (every word must
-  match). Results are ranked by name match, then shorter paths; platform
-  namespaces (`std.os.linux`, `std.c`) sink.
+  match). A word matches a symbol's name, path, signature or doc, ranked in
+  that order, then shorter paths; platform namespaces (`std.os.linux`,
+  `std.c`) sink.
+- One meaning, several spellings: join them with `|` and a word matches
+  through any of them — `zigdoc search 'process kill|terminate|stop'`. Put
+  Zig's own words in the list; habits from other languages miss:
+
+  | intent             | Zig names                                       |
+  | ------------------ | ----------------------------------------------- |
+  | set up / tear down | `init` `deinit`, `create` `destroy`             |
+  | memory             | `alloc` `free` `realloc` `dupe`, `toOwnedSlice` |
+  | resources          | `open` `close`, `reader` `writer`, `flush`      |
+  | threads, processes | `spawn` `join` `detach`, `kill` `wait`, `exit`  |
+  | async work         | `async` `concurrent` `await` `cancel`           |
+  | parsing, printing  | `parse…` `format` `print`, `stringify`          |
+
+- Nothing matched: the output lists related names (misspellings and names
+  sharing a word of the query; `related` in JSON). A name removed without a
+  successor has none; read the release notes or search the intent instead.
 
 ## Dependencies — `modules`, `show`
 
