@@ -1,6 +1,6 @@
 ---
 name: zig
-description: Up-to-date Zig programming language patterns for version 0.17.x (0.17.1). Use when writing, reviewing, or debugging Zig code, working with build.zig and build.zig.zon files, or using comptime metaprogramming. Critical for avoiding outdated patterns from training data — including 0.17 changes (@cImport removed and b.addTranslateC deprecated in favor of external translate-c package, errdefer |err| capture and ** array multiplication removed, b.args removed for addPassthruArgs(), @backingInt/@fromBackingInt, @hasDecl pub-only, @bitCast logical bit representation & no extern struct/union, std.builtin→std.lang with SoA Type and lowercase std.lang.Optimize tags, SafeAllocator/BufferFirstAllocator, Allocator.print, std.zon.parse options struct, std.mem.containsAtLeastScalar argument swap, ArrayList.last) as well as 0.16 foundations (std.Io interface, Juicy Main std.process.Init, io.async/Group/Queue/Select/Batch, fs/process/sync migrations).
+description: Use when writing, reviewing, or debugging Zig code.
 ---
 
 # Zig Language Reference (v0.17.1)
