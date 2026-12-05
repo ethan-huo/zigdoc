@@ -10,13 +10,15 @@
  */
 export class QuerySyntaxError extends Error {
 	readonly at: number
-	constructor(message: string, at: number) {
+	readonly query?: string
+	constructor(message: string, at: number, query?: string) {
 		super(message)
 		this.at = at
+		this.query = query
 	}
 }
 
-export type Query = {
+type Query = {
 	/** Display form: segments joined by dots. */
 	text: string
 	segments: string[]
@@ -125,6 +127,9 @@ export function expandQuery(input: string): Query[] {
 	let pos = 0
 	const out: Query[] = []
 
+	const fail = (message: string, at: number) =>
+		new QuerySyntaxError(message, at, input)
+
 	const skipSpace = () => {
 		while (pos < input.length && /\s/.test(input[pos]!)) pos++
 	}
@@ -137,18 +142,15 @@ export function expandQuery(input: string): Query[] {
 			let name = ''
 			for (;;) {
 				const c = input[pos]
-				if (c === undefined)
-					throw new QuerySyntaxError('unterminated @"..."', start)
+				if (c === undefined) throw fail('unterminated @"..."', start)
 				pos++
 				if (c === '"') break
 				if (c === '\\') {
 					const e = input[pos++]
-					if (e === undefined)
-						throw new QuerySyntaxError('unterminated @"..."', start)
+					if (e === undefined) throw fail('unterminated @"..."', start)
 					if (e === 'x') {
 						const hex = input.slice(pos, pos + 2)
-						if (!/^[0-9a-fA-F]{2}$/.test(hex))
-							throw new QuerySyntaxError('bad \\x escape', pos)
+						if (!/^[0-9a-fA-F]{2}$/.test(hex)) throw fail('bad \\x escape', pos)
 						name += String.fromCharCode(parseInt(hex, 16))
 						pos += 2
 					} else
@@ -156,17 +158,14 @@ export function expandQuery(input: string): Query[] {
 							({ n: '\n', t: '\t', r: '\r' } as Record<string, string>)[e] ?? e
 				} else name += c
 			}
-			if (name.length === 0) throw new QuerySyntaxError('empty @"" name', start)
+			if (name.length === 0) throw fail('empty @"" name', start)
 			return spell(name)
 		}
 		while (pos < input.length && /[A-Za-z0-9_]/.test(input[pos]!)) pos++
 		const name = input.slice(start, pos)
 		if (name.length === 0) {
 			const c = input[pos]
-			throw new QuerySyntaxError(
-				c === '.' ? 'empty segment' : 'expected a symbol',
-				start,
-			)
+			throw fail(c === '.' ? 'empty segment' : 'expected a symbol', start)
 		}
 		return spell(name)
 	}
@@ -177,10 +176,7 @@ export function expandQuery(input: string): Query[] {
 		for (;;) {
 			if (input[pos] === '(') {
 				if (segs.length === prefix.length || input[pos - 1] !== '.')
-					throw new QuerySyntaxError(
-						'a group needs a path and a dot: "Type.(a, b)"',
-						pos,
-					)
+					throw fail('a group needs a path and a dot: "Type.(a, b)"', pos)
 				pos++
 				parseList(segs, true)
 				return
@@ -191,7 +187,7 @@ export function expandQuery(input: string): Query[] {
 		}
 		const c = input[pos]
 		if (c !== undefined && !/[\s,)]/.test(c))
-			throw new QuerySyntaxError(`unexpected "${c}"`, pos)
+			throw fail(`unexpected "${c}"`, pos)
 		out.push({ text: formatSegments(segs), segments: segs })
 	}
 
@@ -205,21 +201,21 @@ export function expandQuery(input: string): Query[] {
 				continue
 			}
 			if (c === ')') {
-				if (!closed) throw new QuerySyntaxError('unmatched ")"', pos)
+				if (!closed) throw fail('unmatched ")"', pos)
 				pos++
 				return
 			}
 			if (c === undefined) {
-				if (closed) throw new QuerySyntaxError('missing ")"', pos)
+				if (closed) throw fail('missing ")"', pos)
 				return
 			}
-			throw new QuerySyntaxError(`unexpected "${c}"`, pos)
+			throw fail(`unexpected "${c}"`, pos)
 		}
 	}
 
 	parseList([], false)
 	skipSpace()
-	if (pos !== input.length) throw new QuerySyntaxError('trailing input', pos)
+	if (pos !== input.length) throw fail('trailing input', pos)
 	return out
 }
 

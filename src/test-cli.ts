@@ -18,7 +18,7 @@ export async function zigdoc(
 	const merged: Record<string, string | undefined> = { ...process.env, ...env }
 	for (const [k, v] of Object.entries(merged))
 		if (v === undefined) delete merged[k]
-	const proc = Bun.spawn(['bun', 'run', ENTRY, ...args], {
+	const proc = Bun.spawn([process.execPath, 'run', ENTRY, ...args], {
 		cwd,
 		env: merged,
 		stdout: 'pipe',
