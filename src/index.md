@@ -33,7 +33,7 @@ Read the section for your task, then only that part of the surface:
 ## Finding a name — `search`
 
 - When you know what you want but not where it lives:
-  `zigdoc search stdout`, `zigdoc search json stringify` (every word must
+  `zigdoc search stdout`, `zigdoc search 'json stringify'` (every word must
   match). A word matches a symbol's name, path, signature or doc, ranked in
   that order, then shorter paths; platform namespaces (`std.os.linux`,
   `std.c`) sink.
