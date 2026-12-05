@@ -41,9 +41,12 @@ const base = defineBase({
 			: undefined,
 })
 
-const sessionCmd = base.provide(() => ({
-	session: new Session(process.cwd()),
-}))
+const sessionCmd = base.provide(() => {
+	let cached: Session | undefined
+	return {
+		session: () => (cached ??= new Session(process.cwd())),
+	}
+})
 
 function renderContext(session: Session, full: boolean): RenderContext {
 	return {
@@ -136,12 +139,13 @@ export const router = defineRouter({
 		},
 		async ({ input, ctx }) => {
 			const queries = expandQuery(input.query)
-			const rctx = renderContext(ctx.session, input.full)
+			const session = ctx.session()
+			const rctx = renderContext(session, input.full)
 			const results: { query: string; result: ShowResult }[] = []
 			for (const q of queries)
 				results.push({
 					query: q.text,
-					result: await ctx.session.show(q.segments),
+					result: await session.show(q.segments),
 				})
 			if (results.some((r) => FAILED.has(r.result.status))) process.exitCode = 1
 			if (input.format === 'json') return out.json(results)
@@ -150,7 +154,7 @@ export const router = defineRouter({
 				const segments = queries[i]!.segments
 				blocks.push(
 					result.status === 'missing' || result.status === 'no_module'
-						? await explainMissing(ctx.session, segments, result, rctx)
+						? await explainMissing(session, segments, result, rctx)
 						: renderShow(segments, result, rctx),
 				)
 			}
@@ -180,10 +184,11 @@ export const router = defineRouter({
 			}),
 		},
 		async ({ input, ctx }) => {
-			const { indexes, projectError } = await ctx.session.allIndexes()
 			const terms = parseTerms(input.term)
 			if (terms.length === 0)
 				throw domainError('bad_query', 'no search words', { query: input.term })
+			const session = ctx.session()
+			const { indexes, projectError } = await session.allIndexes()
 			const { hits, total } = search(indexes, terms, input.limit)
 			const near = total === 0 ? related(indexes, terms) : []
 			if (input.format === 'json')
@@ -195,7 +200,7 @@ export const router = defineRouter({
 						? { project: { indexed: false, error: projectError } }
 						: {}),
 				})
-			return `${renderSearch(input.term, hits, total, renderContext(ctx.session, false), projectError, near)}\n`
+			return `${renderSearch(input.term, hits, total, renderContext(session, false), projectError, near)}\n`
 		},
 	),
 	modules: sessionCmd.command(
@@ -204,8 +209,9 @@ export const router = defineRouter({
 				'List the modules a query can start with in the build.zig project around the cwd',
 		},
 		async ({ ctx }) => {
-			const graph = await ctx.session.project()
-			const std = ctx.session.diskPath('std/std.zig')
+			const session = ctx.session()
+			const graph = await session.project()
+			const std = session.diskPath('std/std.zig')
 			if (!graph) return { build_root: null, modules: { std } }
 			const modules: Record<string, string> = { std }
 			const generated: Record<string, string> = {}
@@ -251,7 +257,8 @@ export const router = defineRouter({
 				),
 			}),
 		},
-		({ input, ctx }) => initProject(ctx.session.zig, process.cwd(), input.name),
+		({ input, ctx }) =>
+			initProject(ctx.session().zig, process.cwd(), input.name),
 	),
 	skill: group(
 		{

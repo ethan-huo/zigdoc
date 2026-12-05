@@ -41,3 +41,12 @@ test('@skill unknown path names the files', async () => {
 	expect(exitCode).toBe(1)
 	expect(stderr).toContain('error: UNKNOWN_SKILL_FILE')
 })
+
+test('show reports bad_query before checking for zig on PATH', async () => {
+	const { stderr, exitCode } = await zigdoc(['show', 'std..x'], undefined, {
+		PATH: '',
+	})
+	expect(exitCode).toBe(1)
+	expect(stderr).toContain('code: bad_query')
+	expect(stderr).toContain('query: std..x')
+})
