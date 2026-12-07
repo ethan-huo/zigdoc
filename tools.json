@@ -1,0 +1,11 @@
+{
+	"tools": [
+		{
+			"name": "zigdoc",
+			"method": "gh-release",
+			"repo": "ethan-huo/zigdoc",
+			"verify": "zigdoc --version",
+			"note": "Zig std and build.zig dependency docs for agents (argc / Bun bundle; doc core compiled to wasm by the local zig, Zig 0.17+)."
+		}
+	]
+}
