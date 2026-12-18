@@ -24,11 +24,11 @@
 		"yaml": "^2.9.0"
 	},
 	"devDependencies": {
-		"@celados/harness": "^0.3.6",
+		"@celados/harness": "^0.3.8",
 		"@types/bun": "^1.4.0",
-		"fallow": "^3.57.0",
-		"tsrs": "7.1.0-rc.4",
-		"vite-plus": "^1.10.0"
+		"fallow": "^3.58.0",
+		"tsrs": "7.1.0-rc.5",
+		"vite-plus": "^1.11.0"
 	},
 	"engines": {
 		"bun": ">=1.4.0"
